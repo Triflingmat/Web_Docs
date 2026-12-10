@@ -4,7 +4,7 @@
 
 ## 本地运行
 
-使用 `.node-version` 指定的 Node.js 版本。先按后端开发文档启动知识库服务，再启动前端。
+项目使用 npm 管理依赖，锁文件为 `package-lock.json`。使用 `.node-version` 指定的 Node.js 版本。先按后端开发文档启动知识库服务，再启动前端。
 
 ```sh
 npm ci
@@ -12,6 +12,15 @@ npm run dev
 ```
 
 Vite 默认将同源 `/api` 请求代理到 `http://localhost:8080`。可通过环境变量 `KB_API_TARGET` 指定其他后端地址。使用后端初始化的账号登录，文档数据由服务端管理。生产部署应在同一 HTTPS 域名下转发 `/api/`，并将前端页面路由回退到 `index.html`。
+
+## 生产构建
+
+```sh
+npm ci
+npm run build
+```
+
+构建产物输出到 `dist/`。
 
 ## 验证
 

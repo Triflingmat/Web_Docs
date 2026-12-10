@@ -1,24 +1,35 @@
-export type DirectoryId = string | null
-export interface Directory { id: string; parentId: DirectoryId; name: string }
-export interface Content { title: string; markdown: string }
-export interface Version extends Content { number: number; publishedAt: string; note: string }
-export interface DocumentRecord {
+import type { Content, Directory, DirectoryId, DocumentStatus, TreeNode } from '../api/types'
+
+export interface DocumentLink {
   id: string
   directoryId: DirectoryId
-  draft: Content
-  revision: number
-  updatedAt: string
-  versions: Version[]
+  title: string
+  status?: DocumentStatus
+  visibleInRead?: boolean
 }
-export interface Library { directories: Directory[]; documents: DocumentRecord[] }
+export interface Library { directories: Directory[]; documents: DocumentLink[] }
 
-export const currentVersion = (doc: DocumentRecord) => doc.versions[0]
-export const sameContent = (a: Content, b: Content) => a.title === b.title && a.markdown === b.markdown
-export function documentStatus(doc: DocumentRecord) {
-  const published = currentVersion(doc)
-  if (!published) return '仅草稿'
-  return sameContent(published, doc.draft) ? '已发布' : '有未发布修改'
+export const emptyLibrary = (): Library => ({ directories: [], documents: [] })
+export function flattenTree(nodes: TreeNode[]): Library {
+  const library = emptyLibrary()
+  function visit(items: TreeNode[], parentId: DirectoryId) {
+    for (const node of items) {
+      if (node.type === 'DIRECTORY') {
+        library.directories.push({ id: node.id, parentId, name: node.name, visibleInRead: node.visibleInRead })
+        visit(node.children, node.id)
+      } else {
+        library.documents.push({ id: node.id, directoryId: parentId, title: node.title, status: node.status, visibleInRead: node.visibleInRead })
+      }
+    }
+  }
+  visit(nodes, null)
+  return library
 }
+
+export const sameContent = (a: Content, b: Content) => a.title === b.title && a.markdown === b.markdown
+export const documentStatus = (status?: DocumentStatus) => status ? ({
+  DRAFT_ONLY: '仅草稿', PUBLISHED: '已发布', PENDING_CHANGES: '有未发布修改',
+})[status] : ''
 
 export function directoryPath(directories: Directory[], id: DirectoryId): Directory[] {
   const path: Directory[] = []

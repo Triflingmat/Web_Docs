@@ -5,13 +5,20 @@ import { RouterView, useRoute, useRouter } from 'vue-router'
 import AppDialog from './components/AppDialog.vue'
 import DialogTransition from './components/DialogTransition.vue'
 import DirectoryNav from './components/DirectoryNav.vue'
+import FeedbackToast from './components/FeedbackToast.vue'
+import LoginForm from './components/LoginForm.vue'
 import SearchDialog from './components/SearchDialog.vue'
+import { errorMessage } from './api/http'
+import { logout } from './router'
 import { useLibrary } from './stores/library'
-import { themes, useSession, useTheme } from './stores/preferences'
+import { useFeedback } from './stores/feedback'
+import { themes, useTheme } from './stores/preferences'
+import { useSession } from './stores/session'
 
 const route = useRoute()
 const router = useRouter()
 const library = useLibrary()
+const feedback = useFeedback()
 const session = useSession()
 const theme = useTheme()
 const themeIcon = computed(() => ({ light: Sun, dark: Moon, system: Monitor })[theme.theme])
@@ -22,19 +29,44 @@ const themeMenu = ref<HTMLDetailsElement>()
 const accountMenu = ref<HTMLDetailsElement>()
 const searchButton = ref<HTMLButtonElement>()
 const loadState = ref<'loading' | 'error' | 'ready'>('loading')
+const treeError = ref('')
+const logoutError = ref('')
+const reauthOpen = ref(false)
+const listPage = computed(() => route.name === 'home' || route.name === 'manage')
+const accountInitial = computed(() => Array.from(session.username)[0]?.toUpperCase())
+let loadingSequence = 0
 
 async function load() {
+  const sequence = ++loadingSequence
   loadState.value = 'loading'
-  try { await library.refresh(); loadState.value = 'ready' }
-  catch { loadState.value = 'error' }
+  treeError.value = ''
+  try {
+    await library.refresh(manage.value ? 'manage' : 'read')
+    if (sequence === loadingSequence) loadState.value = 'ready'
+  } catch (cause) {
+    if (sequence !== loadingSequence) return
+    treeError.value = errorMessage(cause, '无法加载目录，请重试。')
+    loadState.value = 'error'
+  }
 }
-watch(() => session.active, active => {
-  if (active) void load()
-  else { loadState.value = 'loading'; library.clearCache() }
+watch([() => session.active, manage, () => route.name], ([active, , name], [previousActive, previousManage, previousName]) => {
+  if (active) {
+    if (name !== 'login' && (!previousActive || previousManage !== manage.value || previousName !== name || loadState.value !== 'ready')) void load()
+  } else {
+    loadingSequence++
+    library.clearCache()
+    searchOpen.value = false
+    drawerOpen.value = false
+    if (session.expired && name !== 'edit' && name !== 'login') {
+      void router.replace({ name: 'login', query: { redirect: route.fullPath } })
+    }
+  }
 }, { immediate: true })
 
 watch(() => route.path, async () => {
   drawerOpen.value = false
+  reauthOpen.value = false
+  logoutError.value = ''
   themeMenu.value?.removeAttribute('open')
   accountMenu.value?.removeAttribute('open')
   await nextTick()
@@ -43,7 +75,9 @@ watch(() => route.path, async () => {
 
 async function signOut() {
   accountMenu.value?.removeAttribute('open')
-  await router.push({ name: 'login', query: { signedOut: '1' } })
+  logoutError.value = ''
+  try { if (await logout()) feedback.success('已退出登录') }
+  catch (cause) { logoutError.value = errorMessage(cause, '退出失败，请重试。') }
 }
 
 function shortcuts(event: KeyboardEvent) {
@@ -83,7 +117,7 @@ onBeforeUnmount(() => {
         <button class="icon-button mobile-only" aria-label="打开目录" :aria-expanded="drawerOpen" @click="drawerOpen = true"><Menu :size="21" /></button>
         <RouterLink to="/" class="brand" aria-label="知序 · 知识库首页"><span class="brand-mark"><Layers3 :size="20" /></span><span>知序<span class="brand-subtitle">个人知识库</span></span></RouterLink>
       </div>
-      <button ref="searchButton" class="top-search" aria-label="搜索文档" aria-keyshortcuts="Control+k Meta+k" @click="searchOpen = true"><Search :size="17" /><span>搜索文档…</span><kbd>Ctrl K</kbd></button>
+      <button ref="searchButton" class="top-search" aria-label="搜索文档" aria-keyshortcuts="Control+k Meta+k" :disabled="!session.active" @click="searchOpen = true"><Search :size="17" /><span>搜索文档…</span><kbd>Ctrl K</kbd></button>
       <div class="topbar-actions">
         <nav class="section-nav" aria-label="工作区">
           <RouterLink to="/" :class="{ 'section-active': !manage }"><BookOpen :size="16" /><span>阅读</span></RouterLink>
@@ -95,17 +129,22 @@ onBeforeUnmount(() => {
           <div class="popover"><button v-for="option in themes" :key="option.id" :aria-pressed="theme.theme === option.id"
             @click="theme.setTheme(option.id); themeMenu?.removeAttribute('open'); themeMenu?.querySelector('summary')?.focus()">{{ option.label }}</button></div>
         </details>
-        <details ref="accountMenu" class="header-menu">
-          <summary class="avatar" aria-label="演示账号">D</summary>
-          <div class="popover account-popover"><span>演示账号</span><button @click="signOut"><LogOut :size="15" />退出登录</button></div>
+        <details v-if="session.active" ref="accountMenu" class="header-menu">
+          <summary class="avatar" aria-label="账号菜单">{{ accountInitial }}</summary>
+          <div class="popover account-popover"><span>{{ session.username }}</span><button @click="signOut"><LogOut :size="15" />退出登录</button></div>
         </details>
       </div>
     </header>
     <aside class="workspace-sidebar"><DirectoryNav :manage="manage" /></aside>
     <main id="main-content" class="workspace-main" tabindex="-1">
-      <div v-if="loadState !== 'ready'" class="page page-status">
+      <div v-if="session.expired && route.name === 'edit'" class="notice" role="alert">
+        登录已过期，编辑内容仍保留在当前页面。可先复制正文，再重新登录。
+        <button class="button" @click="reauthOpen = true">重新登录</button>
+      </div>
+      <p v-if="logoutError" class="notice error" role="alert">{{ logoutError }}</p>
+      <div v-if="listPage && loadState !== 'ready'" class="page page-status">
         <p v-if="loadState === 'loading'" role="status">正在加载知识库…</p>
-        <template v-else><h1>无法打开知识库</h1><p>浏览器存储暂时不可用。</p><button class="button primary" @click="load">重试</button></template>
+        <template v-else><h1>无法打开知识库</h1><p>{{ treeError }}</p><button class="button primary" @click="load">重试</button></template>
       </div>
       <RouterView v-else v-slot="{ Component }"><component :is="Component" :key="route.path" /></RouterView>
     </main>
@@ -115,5 +154,11 @@ onBeforeUnmount(() => {
         <DirectoryNav :manage="manage" @navigate="drawerOpen = false" />
       </AppDialog>
     </DialogTransition>
+    <DialogTransition>
+      <AppDialog v-if="reauthOpen" title="重新登录" variant="form" description="登录后即可继续保存当前草稿。" @close="reauthOpen = false">
+        <LoginForm class="dialog-form" @authenticated="reauthOpen = false" />
+      </AppDialog>
+    </DialogTransition>
   </div>
+  <FeedbackToast />
 </template>

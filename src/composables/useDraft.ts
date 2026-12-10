@@ -1,43 +1,92 @@
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
-import type { Content, DocumentRecord } from '../lib/library'
+import { api } from '../api'
+import { ApiError, errorMessage } from '../api/http'
+import type { Content, DraftDocument, Publication } from '../api/types'
 import { sameContent } from '../lib/library'
-import { DraftConflict, useLibrary } from '../stores/library'
+import { useFeedback } from '../stores/feedback'
+import { useLibrary } from '../stores/library'
+import { useSession } from '../stores/session'
 
-export function useDraft(doc: DocumentRecord) {
+export function useDraft(initial: DraftDocument) {
   const library = useLibrary()
-  const title = ref(doc.draft.title)
-  const markdown = ref(doc.draft.markdown)
-  const revision = ref(doc.revision)
-  const saved = ref({ ...doc.draft })
-  const current = computed<Content>(() => ({ title: title.value.trim(), markdown: markdown.value }))
-  const dirty = computed(() => !sameContent(current.value, saved.value))
+  const feedback = useFeedback()
+  const session = useSession()
+  const title = ref(initial.title)
+  const markdown = ref(initial.markdown)
+  const server = shallowRef(initial)
+  const current = computed<Content>(() => ({ title: title.value.trim(), markdown: markdown.value.replace(/\r\n?/g, '\n') }))
+  const dirty = computed(() => !sameContent(current.value, server.value))
   const saving = ref(false)
   const publishing = ref(false)
   const composing = ref(false)
   const error = ref('')
-  const conflict = ref<DocumentRecord>()
-  const status = computed(() => conflict.value ? '草稿版本冲突' : saving.value ? '正在保存' : error.value ? '保存失败' : dirty.value ? '有未保存修改' : '已保存')
+  const conflict = shallowRef<DraftDocument>()
+  const conflictPending = ref(false)
+  const checkingConflict = ref(false)
+  const recoveringPublication = shallowRef<DraftDocument>()
+  const blocked = computed(() => !session.active || !!conflict.value || conflictPending.value || !!recoveringPublication.value)
+  const status = computed(() => conflict.value || conflictPending.value ? '草稿版本冲突' : saving.value ? '正在保存' :
+    error.value ? '保存失败' : dirty.value ? '有未保存修改' : '已保存')
   let timer: ReturnType<typeof setTimeout> | undefined
   let inFlight: Promise<boolean> | undefined
   let disposed = false
 
+  function confirmDraft(draft: DraftDocument) {
+    server.value = draft
+    if (session.active) library.updateDraft(draft)
+  }
+
+  async function loadConflict() {
+    if (checkingConflict.value || !session.active) return
+    conflictPending.value = true
+    checkingConflict.value = true
+    try {
+      conflict.value = await api.draft(initial.id)
+      conflictPending.value = false
+      error.value = ''
+    } catch (cause) {
+      error.value = errorMessage(cause, '无法获取最新草稿，请重试。')
+    } finally { checkingConflict.value = false }
+  }
+
   async function persist() {
-    if (saving.value || composing.value || conflict.value || disposed) return false
+    if (composing.value || blocked.value || disposed) return false
     saving.value = true
     error.value = ''
     try {
       while (dirty.value && !composing.value && !disposed) {
         const snapshot = current.value
         if (!snapshot.title) { error.value = '填写文档标题后即可保存。'; return false }
-        const result = await library.save(doc.id, revision.value, snapshot)
-        revision.value = result.revision
-        saved.value = snapshot
+        try {
+          const draft = await api.save(initial.id, server.value.draftRevision, snapshot)
+          confirmDraft(draft)
+          if (sameContent(snapshot, current.value) && !sameContent(snapshot, draft)) {
+            title.value = draft.title
+            markdown.value = draft.markdown
+          }
+        } catch (cause) {
+          if (cause instanceof ApiError && cause.code === 'DRAFT_CONFLICT') {
+            await loadConflict()
+            return false
+          }
+          if (cause instanceof ApiError && cause.uncertain) {
+            const latest = await api.draft(initial.id).catch(() => undefined)
+            if (latest && sameContent(snapshot, latest)) {
+              confirmDraft(latest)
+              continue
+            }
+            if (latest && latest.draftRevision !== server.value.draftRevision) {
+              conflict.value = latest
+              return false
+            }
+          }
+          throw cause
+        }
       }
       return !dirty.value
     } catch (cause) {
-      if (cause instanceof DraftConflict) conflict.value = cause.latest
-      else error.value = '保存遇到问题，请重试。'
+      error.value = errorMessage(cause, '保存遇到问题，请重试。')
       return false
     } finally { saving.value = false }
   }
@@ -50,9 +99,13 @@ export function useDraft(doc: DocumentRecord) {
     finally { inFlight = undefined }
   }
 
-  watch([current, composing], () => {
+  async function saveManually() {
+    if (await save()) feedback.success('草稿保存成功')
+  }
+
+  watch([current, composing, () => session.active], () => {
     clearTimeout(timer)
-    if (dirty.value && !composing.value && !saving.value && !publishing.value && !conflict.value) {
+    if (dirty.value && !composing.value && !saving.value && !publishing.value && !blocked.value) {
       timer = setTimeout(() => { void save() }, 800)
     }
   }, { flush: 'sync' })
@@ -60,26 +113,54 @@ export function useDraft(doc: DocumentRecord) {
   function useLatest(keepBuffer: boolean) {
     const latest = conflict.value
     if (!latest) return
-    revision.value = latest.revision
-    saved.value = { ...latest.draft }
-    if (!keepBuffer) { title.value = latest.draft.title; markdown.value = latest.draft.markdown }
+    confirmDraft(latest)
+    if (!keepBuffer) { title.value = latest.title; markdown.value = latest.markdown }
     conflict.value = undefined
     error.value = ''
-    if (keepBuffer) void save()
+    if (keepBuffer) void saveManually()
   }
 
-  async function publish(note: string) {
-    if (publishing.value || conflict.value) return
+  function refreshPublishedTrees() {
+    if (!session.active) return
+    void Promise.allSettled([library.refresh('read'), library.refresh('manage')])
+  }
+
+  async function reconcilePublication(attempt: DraftDocument): Promise<Publication | undefined> {
+    const [latest, versions] = await Promise.all([api.draft(initial.id), api.versions(initial.id, 1, 1)])
+    const version = versions.items[0]
+    recoveringPublication.value = undefined
+    if (latest.status === 'PUBLISHED' && version?.versionNo === latest.publishedVersionNo && sameContent(attempt, latest)) {
+      confirmDraft(latest)
+      refreshPublishedTrees()
+      return { draftRevision: latest.draftRevision, version, created: version.versionNo !== attempt.publishedVersionNo }
+    }
+    if (latest.draftRevision !== attempt.draftRevision) {
+      conflict.value = latest
+      return
+    }
+    throw new ApiError(409, { code: 'PUBLICATION_NOT_APPLIED', message: '已核对服务器状态，此次发布未生效，可以重新提交。' })
+  }
+
+  async function publish(note: string): Promise<Publication | undefined> {
+    if (publishing.value || conflict.value || conflictPending.value || !session.active) return
     publishing.value = true
     try {
+      if (recoveringPublication.value) return await reconcilePublication(recoveringPublication.value)
       if (!await save() || !current.value.title) return
-      const result = await library.publish(doc.id, revision.value, note.trim())
-      revision.value = result.revision
-
-      return result.version
-    } catch (cause) {
-      if (cause instanceof DraftConflict) conflict.value = cause.latest
-      else throw cause
+      const attempt = server.value
+      try {
+        const result = await api.publish(initial.id, attempt.draftRevision, note.trim() || undefined)
+        confirmDraft({ ...attempt, draftRevision: result.draftRevision, publishedVersionNo: result.version.versionNo, status: 'PUBLISHED' })
+        refreshPublishedTrees()
+        return result
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.code === 'DRAFT_CONFLICT') { await loadConflict(); return }
+        if (cause instanceof ApiError && cause.uncertain) {
+          recoveringPublication.value = attempt
+          return await reconcilePublication(attempt)
+        }
+        throw cause
+      }
     } finally { publishing.value = false }
   }
 
@@ -100,7 +181,7 @@ export function useDraft(doc: DocumentRecord) {
   function shortcut(event: KeyboardEvent) {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && !event.isComposing) {
       event.preventDefault()
-      if (!publishing.value) void save()
+      if (!publishing.value) void saveManually()
     }
   }
   onBeforeRouteLeave(canLeave)
@@ -115,7 +196,6 @@ export function useDraft(doc: DocumentRecord) {
     window.removeEventListener('keydown', shortcut)
     window.removeEventListener('beforeunload', beforeUnload)
   })
-  return { title, markdown, composing, saving, publishing, error, status, conflict, save, useLatest, publish }
+  return { title, markdown, server, composing, saving, publishing, error, status, blocked, conflict, conflictPending, checkingConflict,
+    recoveringPublication, loadConflict, saveManually, useLatest, publish }
 }
-
-

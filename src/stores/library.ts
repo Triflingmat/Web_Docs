@@ -1,98 +1,69 @@
 import { defineStore } from 'pinia'
-import { computed, shallowRef } from 'vue'
-import { currentVersion, sameContent } from '../lib/library'
-import type { Content, DirectoryId, DocumentRecord, Library } from '../lib/library'
-import { readLibrary, updateLibrary } from '../lib/storage'
-import { useSession } from './preferences'
-
-export class DraftConflict extends Error {
-  readonly latest: DocumentRecord
-  constructor(latest: DocumentRecord) {
-    super('此草稿已在其他标签页中更新。')
-    this.latest = latest
-  }
-}
-function requireDocument(data: Library, id: string, revision: number) {
-  const doc = data.documents.find(item => item.id === id)
-  if (!doc) throw new Error('找不到此文档。')
-  if (doc.revision !== revision) throw new DraftConflict(doc)
-  return doc
-}
+import { shallowReactive } from 'vue'
+import { api } from '../api'
+import type { Directory, DraftDocument, ManagedResource, ReadVisibility, TreeView } from '../api/types'
+import { emptyLibrary, flattenTree } from '../lib/library'
 
 export const useLibrary = defineStore('library', () => {
-  const data = shallowRef<Library>({ directories: [], documents: [] })
-  const published = computed(() => data.value.documents.filter(doc => currentVersion(doc)))
-  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('web-doc-library') : undefined
-  let readGeneration = 0
+  const trees = shallowReactive({ read: emptyLibrary(), manage: emptyLibrary() })
+  const requests: Partial<Record<TreeView, AbortController>> = {}
 
-  async function refresh() {
-    const generation = ++readGeneration
-    const latest = await readLibrary()
-    if (generation === readGeneration) data.value = latest
+  async function refresh(view: TreeView) {
+    requests[view]?.abort()
+    const controller = new AbortController()
+    requests[view] = controller
+    try {
+      const { items } = await api.tree(view, controller.signal)
+      if (requests[view] === controller) trees[view] = flattenTree(items)
+    } catch (cause) {
+      if (!controller.signal.aborted) throw cause
+    } finally {
+      if (requests[view] === controller) delete requests[view]
+    }
   }
-
-  channel?.addEventListener('message', () => {
-    if (useSession().active) void refresh().catch(console.error)
-  })
 
   function clearCache() {
-    readGeneration++
-    data.value = { directories: [], documents: [] }
+    for (const view of ['read', 'manage'] as const) {
+      requests[view]?.abort()
+      delete requests[view]
+      trees[view] = emptyLibrary()
+    }
   }
 
-  async function write<T>(update: (library: Library) => T) {
-    const { data: latest, result } = await updateLibrary(update)
-    readGeneration++
-    data.value = latest
-    channel?.postMessage('updated')
-    return result
+  function updateDirectory(directory: Directory) {
+    const tree = trees.manage
+    const known = tree.directories.some(item => item.id === directory.id)
+    const directories = known ? tree.directories.map(item => item.id === directory.id ? { ...item, ...directory } : item) : [...tree.directories, directory]
+    trees.manage = { ...tree, directories }
+    const read = trees.read
+    trees.read = { ...read, directories: read.directories.map(item => item.id === directory.id ? { ...item, name: directory.name } : item) }
   }
 
-  function createDirectory(parentId: DirectoryId, name: string) {
-    return write(library => {
-      const normalized = name.trim()
-      if (!normalized) throw new Error('请输入目录名称。')
-      if (library.directories.some(item => item.parentId === parentId && item.name === normalized)) {
-        throw new Error('同级目录已使用这个名称，请修改后重试。')
-      }
-      const directory = { id: crypto.randomUUID(), parentId, name: normalized }
-      library.directories.push(directory)
-      return directory
-    })
+  function updateDraft(draft: DraftDocument) {
+    const tree = trees.manage
+    const summary = { id: draft.id, directoryId: draft.directoryId, title: draft.title, status: draft.status }
+    const known = tree.documents.some(item => item.id === draft.id)
+    const documents = known ? tree.documents.map(item => item.id === draft.id ? { ...item, ...summary } : item) : [...tree.documents, summary]
+    trees.manage = { ...tree, documents }
   }
 
-  function createDocument(directoryId: DirectoryId, draft: Content) {
-    return write(library => {
-      const doc = { id: crypto.randomUUID(), directoryId, draft, revision: 1, updatedAt: new Date().toISOString(), versions: [] }
-      library.documents.push(doc)
-      return doc
-    })
+  function applyVisibility(resource: ManagedResource, visibility: ReadVisibility) {
+    const tree = trees.manage
+    if (resource === 'directories') {
+      trees.manage = { ...tree, directories: tree.directories.map(item => item.id === visibility.id ? { ...item, ...visibility } : item) }
+    } else {
+      trees.manage = { ...tree, documents: tree.documents.map(item => item.id === visibility.id ? { ...item, ...visibility } : item) }
+    }
   }
 
-  function save(id: string, revision: number, draft: Content) {
-    return write(library => {
-      const doc = requireDocument(library, id, revision)
-      doc.draft = draft
-      doc.revision++
-      doc.updatedAt = new Date().toISOString()
-      return doc
-    })
+  function remove(resource: ManagedResource, id: string) {
+    for (const view of ['read', 'manage'] as const) {
+      const tree = trees[view]
+      trees[view] = resource === 'directories'
+        ? { ...tree, directories: tree.directories.filter(item => item.id !== id) }
+        : { ...tree, documents: tree.documents.filter(item => item.id !== id) }
+    }
   }
 
-  function publish(id: string, revision: number, note: string) {
-    return write(library => {
-      const doc = requireDocument(library, id, revision)
-      const previous = currentVersion(doc)
-      if (previous && sameContent(doc.draft, previous)) return { version: previous, revision: doc.revision }
-      const version = { ...doc.draft, number: (previous?.number ?? 0) + 1, note, publishedAt: new Date().toISOString() }
-      doc.versions.unshift(version)
-      doc.revision++
-      return { version, revision: doc.revision }
-    })
-  }
-
-  return { data, published, refresh, clearCache, createDirectory, createDocument, save, publish }
+  return { trees, refresh, clearCache, updateDirectory, updateDraft, applyVisibility, remove }
 })
-
-
-

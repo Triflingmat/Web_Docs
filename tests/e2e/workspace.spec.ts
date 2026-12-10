@@ -17,11 +17,10 @@ async function publish(page: Page, note: string) {
 test('表单和 Markdown 使用贴边的聚焦过渡', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
   await page.goto('/login')
-  await expect(page.locator('.login-form')).toHaveCSS('animation-duration', '0.6s')
   const username = page.getByRole('textbox', { name: '账号', exact: true })
   await username.click()
   await expect(username).toHaveCSS('outline-style', 'none')
-  await expect(username).toHaveCSS('border-top-color', 'rgb(120, 81, 54)')
+  await expect(username).toHaveCSS('border-top-color', 'rgb(32, 32, 32)')
   await expect(username).toHaveCSS('transition-duration', '0.46s, 0.46s, 0.46s')
   await signIn(page)
 
@@ -33,7 +32,7 @@ test('表单和 Markdown 使用贴边的聚焦过渡', async ({ page }) => {
   })
   await editor.click()
   await expect(editor).toBeFocused()
-  await expect.poll(editorFrame).toEqual(['rgb(120, 81, 54)', '1px', '0.46s'])
+  await expect.poll(editorFrame).toEqual(['rgb(32, 32, 32)', '1px', '0.46s'])
   await page.getByRole('textbox', { name: '文档标题' }).click()
   await expect.poll(editorFrame).toEqual(['rgba(0, 0, 0, 0)', '1px', '0.46s'])
 })

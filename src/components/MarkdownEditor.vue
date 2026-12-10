@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers, placeholder } from '@codemirror/view'
 import { markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown'
@@ -10,6 +10,9 @@ const props = defineProps<{ modelValue: string; disabled: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string]; composing: [active: boolean] }>()
 const host = ref<HTMLElement>()
 const editable = new Compartment()
+const monochromeHighlight = HighlightStyle.define(defaultHighlightStyle.specs.map(spec =>
+  spec.color ? { ...spec, color: 'var(--accent-ink)' } : spec,
+))
 let view: EditorView | undefined
 let syncing = false
 const editingMode = (disabled: boolean) => [EditorState.readOnly.of(disabled), EditorView.editable.of(!disabled)]
@@ -23,7 +26,7 @@ onMounted(() => {
       extensions: [
         lineNumbers(), highlightActiveLine(), drawSelection(), history(),
         keymap.of([...markdownKeymap, ...defaultKeymap, ...historyKeymap]),
-        syntaxHighlighting(defaultHighlightStyle), markdownLanguage, EditorView.lineWrapping,
+        syntaxHighlighting(monochromeHighlight), markdownLanguage, EditorView.lineWrapping,
         placeholder('从一个标题或一段笔记开始…'),
         EditorView.contentAttributes.of({ 'aria-label': 'Markdown 正文' }),
         editable.of(editingMode(props.disabled)),

@@ -2,7 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { X } from '@lucide/vue'
 
-const props = withDefaults(defineProps<{ title: string; description?: string; variant?: 'search' | 'drawer'; dismissible?: boolean }>(), { dismissible: true })
+const props = withDefaults(defineProps<{ title: string; description?: string; variant?: 'search' | 'drawer' | 'form'; dismissible?: boolean }>(), { dismissible: true })
 const emit = defineEmits<{ close: [] }>()
 const element = ref<HTMLDialogElement>()
 let opener: HTMLElement | null = null
@@ -30,7 +30,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <dialog ref="element" class="dialog" :class="variant && 'dialog-' + variant" :aria-label="title"
+  <dialog ref="element" class="dialog" :class="variant === 'form' ? 'dialog-wide' : variant && 'dialog-' + variant" :aria-label="title"
     @cancel.prevent="dismiss" @click.self="dismiss">
     <div class="dialog-content">
       <header class="dialog-header">

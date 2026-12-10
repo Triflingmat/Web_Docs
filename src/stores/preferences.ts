@@ -1,23 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, watchEffect } from 'vue'
 
-export const demoAccount = { username: 'demo', password: 'demo1234' }
-
-export const useSession = defineStore('session', () => {
-  const active = ref(sessionStorage.getItem('web-doc-demo') === 'active')
-  function signIn(username: string, password: string) {
-    if (username !== demoAccount.username || password !== demoAccount.password) return false
-    sessionStorage.setItem('web-doc-demo', 'active')
-    active.value = true
-    return true
-  }
-  function signOut() {
-    sessionStorage.removeItem('web-doc-demo')
-    active.value = false
-  }
-  return { active, signIn, signOut }
-})
-
 export const themes = [{ id: 'light', label: '浅色' }, { id: 'dark', label: '深色' }, { id: 'system', label: '跟随系统' }] as const
 type Theme = typeof themes[number]['id']
 

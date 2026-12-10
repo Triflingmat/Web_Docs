@@ -1,63 +1,70 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { ArrowDown, ArrowUp, CornerDownLeft, FileText, Search } from '@lucide/vue'
 import { useRouter } from 'vue-router'
-import { currentVersion, directoryPath } from '../lib/library'
-import { useLibrary } from '../stores/library'
+import { api } from '../api'
+import { errorMessage } from '../api/http'
+import type { Page, SearchHit } from '../api/types'
 import AppDialog from './AppDialog.vue'
 
 const emit = defineEmits<{ close: [] }>()
-const library = useLibrary()
 const router = useRouter()
 const input = ref('')
-const query = ref('')
 const composing = ref(false)
-const page = ref(0)
+const result = ref<Page<SearchHit>>()
+const requestedPage = ref(1)
 const active = ref(0)
 const pending = ref(false)
+const error = ref('')
 const list = ref<HTMLElement>()
 const size = 20
-const tooLong = computed(() => Array.from(input.value.trim()).length > 100)
+const query = computed(() => input.value.trim())
+const tooLong = computed(() => Array.from(query.value).length > 100)
+const visible = computed(() => result.value?.items ?? [])
+const showResults = computed(() => !pending.value && !error.value && visible.value.length > 0)
+let timer: ReturnType<typeof setTimeout> | undefined
+let request: AbortController | undefined
 
-watch([input, composing], ([value, isComposing], _, onCleanup) => {
-  if (isComposing) return
-  const trimmed = value.trim()
-  pending.value = !!trimmed && !tooLong.value
-  if (!pending.value) { query.value = ''; page.value = 0; return }
-  const timer = window.setTimeout(() => {
-    query.value = trimmed.toLowerCase()
-    page.value = 0
+function cancelSearch() {
+  clearTimeout(timer)
+  request?.abort()
+}
+
+async function search(page: number) {
+  cancelSearch()
+  if (!query.value || tooLong.value || composing.value) return
+  requestedPage.value = page
+  const controller = new AbortController()
+  request = controller
+  error.value = ''
+  pending.value = true
+  try {
+    const response = await api.search(query.value, page, size, controller.signal)
+    if (controller.signal.aborted) return
+    result.value = response
     active.value = 0
-    pending.value = false
-  }, 250)
-  onCleanup(() => clearTimeout(timer))
+  } catch (cause) {
+    if (!controller.signal.aborted) error.value = errorMessage(cause, '搜索失败，请重试。')
+  } finally { if (!controller.signal.aborted) pending.value = false }
+}
+
+watch([input, composing], () => {
+  cancelSearch()
+  if (composing.value) return
+  result.value = undefined
+  active.value = 0
+  error.value = ''
+  pending.value = !!query.value && !tooLong.value
+  if (pending.value) timer = setTimeout(() => { void search(1) }, 250)
 }, { flush: 'sync' })
+onScopeDispose(cancelSearch)
 
-const results = computed(() => {
-  if (!query.value) return []
-  const matches = []
-  for (const doc of library.published) {
-    const version = currentVersion(doc)!
-    const path = directoryPath(library.data.directories, doc.directoryId).map(item => item.name).join(' / ') || '根目录'
-    const markdown = version.markdown.replace(/\s+/g, ' ')
-    const location = markdown.toLowerCase().indexOf(query.value)
-    const titleMatch = version.title.toLowerCase().includes(query.value)
-    if (!titleMatch && location < 0) continue
-    const start = Math.max(0, location - 25)
-    const end = Math.max(start + 110, location + query.value.length + 24)
-    const snippet = (start ? '…' : '') + markdown.slice(start, end) + (end < markdown.length ? '…' : '')
-    matches.push({ id: doc.id, title: version.title, path, snippet, titleMatch })
-  }
-  return matches.sort((a, b) => Number(b.titleMatch) - Number(a.titleMatch))
-})
-
-const visible = computed(() => results.value.slice(page.value * size, (page.value + 1) * size))
 function go(id: string) {
   emit('close')
   void router.push({ name: 'read', params: { id } })
 }
 function keyboard(event: KeyboardEvent) {
-  if (composing.value || event.isComposing || pending.value || !visible.value.length) return
+  if (composing.value || event.isComposing || !showResults.value) return
   if (event.key === 'Enter' && visible.value[active.value]) {
     event.preventDefault()
     go(visible.value[active.value]!.id)
@@ -69,10 +76,6 @@ function keyboard(event: KeyboardEvent) {
     void nextTick(() => list.value?.children[active.value]?.scrollIntoView({ block: 'nearest' }))
   }
 }
-function changePage(offset: number) {
-  page.value += offset
-  active.value = 0
-}
 </script>
 
 <template>
@@ -80,24 +83,25 @@ function changePage(offset: number) {
     <div class="search-input">
       <Search :size="20" />
       <input v-model="input" data-autofocus aria-label="搜索已发布文档" placeholder="搜索标题或正文…" role="combobox"
-        aria-autocomplete="list" aria-controls="search-results" :aria-expanded="!pending && !!visible.length"
-        :aria-activedescendant="!pending && visible[active] ? 'search-result-' + active : undefined"
+        aria-autocomplete="list" aria-controls="search-results" :aria-expanded="showResults"
+        :aria-activedescendant="showResults ? 'search-result-' + active : undefined"
         @compositionstart="composing = true" @compositionend="composing = false" @keydown="keyboard">
     </div>
     <p v-if="tooLong" class="dialog-message error" role="alert">搜索词最多 100 个字符，请缩短后重试。</p>
     <p v-else-if="pending" class="dialog-message" role="status">正在搜索…</p>
+    <div v-else-if="error" class="dialog-message"><p class="error" role="alert">{{ error }}</p><button class="button" @click="search(requestedPage)">重试</button></div>
     <p v-else-if="!query" class="dialog-message">输入关键词以搜索已发布文档。</p>
-    <p v-else-if="!results.length" class="dialog-message" role="status">没有找到相关文档，试试其他关键词。</p>
-    <ul v-show="!pending && visible.length" id="search-results" :key="page" ref="list" class="search-results" role="listbox" aria-label="搜索结果">
+    <p v-else-if="!visible.length" class="dialog-message" role="status">没有找到相关文档，试试其他关键词。</p>
+    <ul v-show="showResults" id="search-results" :key="result?.page" ref="list" class="search-results" role="listbox" aria-label="搜索结果">
       <li v-for="(item, index) in visible" :id="'search-result-' + index" :key="item.id" role="option"
         :aria-selected="active === index" @pointermove="active = index" @click="go(item.id)">
-        <FileText :size="18" /><div><strong>{{ item.title }}</strong><small>{{ item.path }}</small><p v-if="item.snippet">{{ item.snippet }}</p></div>
+        <FileText :size="18" /><div><strong>{{ item.title }}</strong><small>{{ item.breadcrumb.map(folder => folder.name).join(' / ') || '根目录' }}</small><p v-if="item.snippet">{{ item.snippet }}</p></div>
       </li>
     </ul>
-    <div v-if="!pending && results.length > size" class="pagination">
-      <button class="button" :disabled="page === 0" @click="changePage(-1)">上一页</button>
-      <span>第 {{ page + 1 }} 页</span>
-      <button class="button" :disabled="(page + 1) * size >= results.length" @click="changePage(1)">下一页</button>
+    <div v-if="result && result.total > size" class="pagination">
+      <button class="button" :disabled="pending || result.page <= 1" @click="search(result.page - 1)">上一页</button>
+      <span>第 {{ result.page }} 页</span>
+      <button class="button" :disabled="pending || result.page * size >= result.total" @click="search(result.page + 1)">下一页</button>
     </div>
     <div class="search-footer"><span><ArrowUp :size="13" /><ArrowDown :size="13" /> 选择</span><span><CornerDownLeft :size="13" /> 打开</span><span><kbd>Esc</kbd> 关闭</span></div>
   </AppDialog>

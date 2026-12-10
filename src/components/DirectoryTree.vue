@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ChevronRight, FileText, Folder, FolderOpen } from '@lucide/vue'
 import AnimatedDisclosure from './AnimatedDisclosure.vue'
-import type { DirectoryId, Library } from '../lib/library'
-import { currentVersion } from '../lib/library'
+import type { DirectoryId } from '../api/types'
+import type { Library } from '../lib/library'
 
 defineProps<{ data: Library; parent: DirectoryId; expanded: Set<string>; manage: boolean; selected: DirectoryId; activeDocument?: string; depth: number }>()
 const emit = defineEmits<{ toggle: [id: string]; navigate: [] }>()
@@ -32,7 +32,7 @@ const emit = defineEmits<{ toggle: [id: string]; navigate: [] }>()
     <li v-for="doc in data.documents.filter(item => item.directoryId === parent)" :key="doc.id">
       <RouterLink class="tree-line tree-document" :class="{ 'tree-selected': activeDocument === doc.id }"
         :to="{ name: manage ? 'edit' : 'read', params: { id: doc.id } }" @click="emit('navigate')">
-        <FileText :size="15" /><span>{{ manage ? doc.draft.title : currentVersion(doc)?.title }}</span>
+        <FileText :size="15" /><span>{{ doc.title }}</span>
       </RouterLink>
     </li>
   </ul>

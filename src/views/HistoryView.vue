@@ -1,83 +1,113 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, ChevronRight, Clock3, RotateCcw } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
+import { api } from '../api'
+import { ApiError, errorMessage } from '../api/http'
+import type { VersionDetail } from '../api/types'
 import AppDialog from '../components/AppDialog.vue'
 import DialogTransition from '../components/DialogTransition.vue'
 import MarkdownBody from '../components/MarkdownBody.vue'
-import type { Version } from '../lib/library'
-import { formatDate } from '../lib/library'
+import { notFound, useResource } from '../composables/useResource'
+import { formatDate, sameContent } from '../lib/library'
+import { useFeedback } from '../stores/feedback'
 import { useLibrary } from '../stores/library'
 
-const library = useLibrary()
-const route = useRoute()
+const id = String(useRoute().params.id)
 const router = useRouter()
-const doc = computed(() => library.data.documents.find(item => item.id === route.params.id))
-const editPath = computed(() => ({ name: 'edit', params: { id: route.params.id } }))
-const number = ref<number>()
-const page = ref(0)
+const library = useLibrary()
+const feedback = useFeedback()
+const editPath = { name: 'edit', params: { id } }
+const page = ref(1)
 const size = 10
-const versions = computed(() => doc.value?.versions ?? [])
-const rows = computed(() => versions.value.slice(page.value * size, (page.value + 1) * size))
-const selected = computed(() => versions.value.find(version => version.number === number.value) ?? versions.value[0])
-const confirmation = ref<{ version: Version; revision: number }>()
+const number = ref<number>()
+const { value: doc, loading: loadingDoc, error: docError, load: loadDoc } = useResource(signal => api.draft(id, signal))
+const { value: versions, loading: loadingList, error: listError, load: loadList } = useResource(signal => api.versions(id, page.value, size, signal))
+const { value: detail, loading: loadingDetail, error: detailError, load: loadDetail } = useResource(signal => api.version(id, number.value!, signal))
+const rows = computed(() => versions.value?.items ?? [])
+const selected = computed(() => rows.value.find(version => version.versionNo === number.value))
+const confirmation = ref<{ version: VersionDetail; revision: number }>()
 const busy = ref(false)
 const error = ref('')
 const restoreError = ref('')
 
+onMounted(() => { void loadDoc(); void loadList() })
+watch(page, loadList)
+watch(rows, items => { number.value = items[0]?.versionNo })
+watch(number, next => {
+  error.value = ''
+  if (next !== undefined) void loadDetail()
+})
+
 async function prepare() {
-  const version = selected.value
-  if (!doc.value || !version || busy.value) return
+  if (!detail.value || busy.value) return
+  const version = detail.value
   busy.value = true
   error.value = ''
   restoreError.value = ''
   try {
-    await library.refresh()
-    if (doc.value) confirmation.value = { version, revision: doc.value.revision }
-  } catch { error.value = '无法读取最新草稿，请重试。' }
+    const draft = await api.draft(id)
+    confirmation.value = { version, revision: draft.draftRevision }
+  } catch (cause) { error.value = errorMessage(cause, '无法读取最新草稿，请重试。') }
   finally { busy.value = false }
 }
+
 async function restore() {
-  if (!doc.value || !confirmation.value || busy.value) return
+  if (!confirmation.value || busy.value) return
   const { revision, version } = confirmation.value
   restoreError.value = ''
   busy.value = true
   try {
-    await library.save(doc.value.id, revision, { title: version.title, markdown: version.markdown })
+    const draft = await api.restore(id, version.versionNo, revision).catch(async (cause: unknown) => {
+      if (!(cause instanceof ApiError) || !cause.uncertain) throw cause
+      const latest = await api.draft(id).catch(() => undefined)
+      if (latest && sameContent(latest, version)) return latest
+      throw cause
+    })
+    library.updateDraft(draft)
     confirmation.value = undefined
-    await router.push(editPath.value)
+    feedback.success('历史版本已恢复为草稿')
+    await router.push(editPath)
   } catch (cause) {
-    restoreError.value = cause instanceof Error ? cause.message + ' 请关闭窗口后重新发起恢复。' : '恢复失败，请重试。'
+    restoreError.value = errorMessage(cause, '恢复失败。') + ' 请关闭窗口并重新获取最新草稿后重试。'
   } finally { busy.value = false }
 }
 </script>
 
 <template>
   <div v-if="doc" class="page history-page">
-    <nav class="breadcrumbs" aria-label="当前位置"><RouterLink to="/manage">管理</RouterLink><ChevronRight :size="13" /><RouterLink :to="editPath">{{ doc.draft.title }}</RouterLink><ChevronRight :size="13" /><strong>版本历史</strong></nav>
-    <header class="page-heading"><div><h1>版本历史</h1><p>{{ doc.draft.title }} · {{ versions.length }} 个发布版本</p></div><RouterLink :to="editPath" class="button"><ArrowLeft :size="16" />返回编辑</RouterLink></header>
-    <div v-if="selected" class="history-grid">
+    <nav class="breadcrumbs" aria-label="当前位置"><RouterLink to="/manage">管理</RouterLink><ChevronRight :size="13" /><RouterLink :to="editPath">{{ doc.title }}</RouterLink><ChevronRight :size="13" /><strong>版本历史</strong></nav>
+    <header class="page-heading"><div><h1>版本历史</h1><p>{{ doc.title }}<template v-if="versions"> · {{ versions.total }} 个发布版本</template></p></div><RouterLink :to="editPath" class="button"><ArrowLeft :size="16" />返回编辑</RouterLink></header>
+    <p v-if="loadingList" role="status">正在读取版本列表…</p>
+    <div v-else-if="listError"><p class="error" role="alert">{{ errorMessage(listError, '无法读取版本列表。') }}</p><button class="button" @click="loadList">重试</button></div>
+    <div v-else-if="versions && rows.length" class="history-grid">
       <section class="version-list" aria-label="发布版本">
-        <button v-for="version in rows" :key="version.number" class="version-row" :aria-pressed="selected.number === version.number" @click="number = version.number">
-          <strong>V{{ version.number }}</strong><time :datetime="version.publishedAt">{{ formatDate(version.publishedAt) }}</time><span>{{ version.note || '无发布说明' }}</span>
+        <button v-for="version in rows" :key="version.versionNo" class="version-row" :aria-pressed="number === version.versionNo" :disabled="busy" @click="number = version.versionNo">
+          <strong>V{{ version.versionNo }}</strong><time :datetime="version.publishedAt">{{ formatDate(version.publishedAt) }}</time><span>{{ version.changeNote || '无发布说明' }}</span>
         </button>
-        <div v-if="versions.length > size" class="pagination"><button class="button" :disabled="page === 0" @click="page--; number = rows[0]?.number">上一页</button><span>{{ page + 1 }} / {{ Math.ceil(versions.length / size) }}</span><button class="button" :disabled="(page + 1) * size >= versions.length" @click="page++; number = rows[0]?.number">下一页</button></div>
+        <div v-if="versions.total > size" class="pagination"><button class="button" :disabled="page === 1 || busy" @click="page--">上一页</button><span>{{ page }} / {{ Math.ceil(versions.total / size) }}</span><button class="button" :disabled="page * size >= versions.total || busy" @click="page++">下一页</button></div>
       </section>
-      <section class="version-preview">
-        <div class="version-header"><div><span class="tag">V{{ selected.number }}</span><h2>{{ selected.title }}</h2><p>只读预览 · {{ new Date(selected.publishedAt).toLocaleString('zh-CN') }}</p></div><button class="button primary" :disabled="busy" @click="prepare"><RotateCcw :size="16" />恢复为草稿</button></div>
+      <section v-if="selected" class="version-preview">
+        <div class="version-header"><div><span class="tag">V{{ selected.versionNo }}</span><h2>{{ selected.title }}</h2><p>只读预览 · {{ new Date(selected.publishedAt).toLocaleString('zh-CN') }}</p></div><button class="button primary" :disabled="busy || !detail" @click="prepare"><RotateCcw :size="16" />恢复为草稿</button></div>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
-        <div :key="selected.number" class="version-body">
-          <MarkdownBody v-if="selected.markdown.trim()" :source="selected.markdown" />
+        <p v-if="loadingDetail" role="status">正在读取历史正文…</p>
+        <div v-else-if="detailError"><p class="error" role="alert">{{ errorMessage(detailError, '无法读取版本详情。') }}</p><button class="button" @click="loadDetail">重试</button></div>
+        <div v-else-if="detail" :key="detail.versionNo" class="version-body">
+          <MarkdownBody v-if="detail.markdown.trim()" :source="detail.markdown" />
           <p v-else class="muted">此版本暂无正文。</p>
         </div>
       </section>
     </div>
     <section v-else class="empty-state"><Clock3 :size="26" /><h2>暂无发布版本</h2><p>发布文档后，可以在这里查看并恢复历史版本。</p></section>
     <DialogTransition>
-      <AppDialog v-if="confirmation" v-slot="{ dismiss }" :title="'恢复 V' + confirmation.version.number + ' 为草稿？'" description="此操作会覆盖当前草稿。阅读页继续显示当前发布版本，直到你再次发布。" :dismissible="!busy" @close="confirmation = undefined">
+      <AppDialog v-if="confirmation" v-slot="{ dismiss }" :title="'恢复 V' + confirmation.version.versionNo + ' 为草稿？'" description="此操作会覆盖当前草稿。阅读页继续显示当前发布版本，直到你再次发布。" :dismissible="!busy" @close="confirmation = undefined">
         <div class="dialog-form"><p v-if="restoreError" class="error" role="alert">{{ restoreError }}</p><div class="dialog-actions"><button class="button" data-autofocus :disabled="busy" @click="dismiss">取消</button><button class="button primary" :disabled="busy || !!restoreError" @click="restore">{{ busy ? '正在恢复…' : '确认恢复' }}</button></div></div>
       </AppDialog>
     </DialogTransition>
   </div>
-  <div v-else class="page page-status"><h1>找不到此文档</h1><RouterLink to="/manage" class="button primary">返回管理</RouterLink></div>
+  <div v-else class="page page-status">
+    <p v-if="loadingDoc" role="status">正在读取文档…</p>
+    <template v-else-if="notFound(docError)"><h1>找不到此文档</h1><RouterLink to="/manage" class="button primary">返回管理</RouterLink></template>
+    <template v-else><h1>无法读取文档</h1><p role="alert">{{ errorMessage(docError, '请稍后重试。') }}</p><button class="button primary" @click="loadDoc">重试</button></template>
+  </div>
 </template>

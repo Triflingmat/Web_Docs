@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { useSession } from '../stores/preferences'
+import { useSession } from '../stores/session'
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -25,14 +25,21 @@ export function loginDestination(value: unknown) {
   return destination.name && destination.name !== 'login' && !destination.matched.some(record => record.redirect) ? destination.fullPath : '/'
 }
 
-router.beforeEach(to => {
+let logoutRequested = false
+export async function logout() {
+  if (logoutRequested) return false
+  logoutRequested = true
+  try { return !await router.push({ name: 'login' }) && !useSession().active }
+  finally { logoutRequested = false }
+}
+
+router.beforeEach(async to => {
   const session = useSession()
-  const { active } = session
-  if (to.name === 'login' && to.query.signedOut === '1' && active) {
-    session.signOut()
-    return { name: 'login', replace: true }
+  if (to.name === 'login' && logoutRequested) {
+    await session.signOut()
+    return
   }
+  const active = await session.ensure().catch(() => false)
   if (!active && to.name !== 'login') return { name: 'login', query: { redirect: to.fullPath } }
   if (active && to.name === 'login') return loginDestination(to.query.redirect)
 })
-

@@ -1,10 +1,36 @@
 import { expect, test } from '@playwright/test'
-import type { Page } from '@playwright/test'
-import { startId } from '../../src/lib/seed'
+import type { APIRequestContext, Page } from '@playwright/test'
+import { installApiFixture, starterDocs, starterId, testCredentials } from './api-fixture'
+
+const live = process.env.KB_E2E_LIVE === '1'
+test.beforeEach(async ({ context }) => { if (!live) await installApiFixture(context) })
 
 async function signIn(page: Page) {
-  await page.getByRole('button', { name: '填入演示账号' }).click()
+  await page.getByRole('textbox', { name: '账号', exact: true }).fill(testCredentials.username)
+  await page.getByLabel('密码', { exact: true }).fill(testCredentials.password)
   await page.getByRole('button', { name: '登录', exact: true }).click()
+}
+
+async function seed(request: APIRequestContext, publish: boolean) {
+  if (!live) return starterId
+  const before = await request.get('/api/v1/auth/csrf')
+  const prelogin = await before.json()
+  const auth = await request.post('/api/v1/auth/login', { headers: { [prelogin.headerName]: prelogin.token }, form: testCredentials })
+  expect(auth.status()).toBe(204)
+  const csrf = await (await request.get('/api/v1/auth/csrf')).json()
+  const headers = { [csrf.headerName]: csrf.token }
+  const directory = await request.post('/api/v1/directories', { headers, data: { parentId: null, name: '指南 ' + crypto.randomUUID() } })
+  expect(directory.status()).toBe(201)
+  const { id: directoryId } = await directory.json()
+  const ids: string[] = []
+  for (const content of publish ? starterDocs : starterDocs.slice(0, 1)) {
+    const created = await request.post('/api/v1/documents', { headers, data: { directoryId, ...content } })
+    expect(created.status()).toBe(201)
+    const { id, draftRevision } = await created.json()
+    ids.push(id)
+    if (publish) expect((await request.post('/api/v1/documents/' + id + '/publish', { headers, data: { draftRevision } })).status()).toBe(200)
+  }
+  return ids[0]!
 }
 
 async function publish(page: Page, note: string) {
@@ -14,7 +40,8 @@ async function publish(page: Page, note: string) {
   await expect(page.getByRole('link', { name: '查看发布版' })).toBeVisible()
 }
 
-test('表单和 Markdown 使用贴边的聚焦过渡', async ({ page }) => {
+test('表单和 Markdown 使用贴边的聚焦过渡', async ({ page, request }) => {
+  const startId = await seed(request, false)
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
   await page.goto('/login')
   const username = page.getByRole('textbox', { name: '账号', exact: true })
@@ -23,6 +50,7 @@ test('表单和 Markdown 使用贴边的聚焦过渡', async ({ page }) => {
   await expect(username).toHaveCSS('border-top-color', 'rgb(32, 32, 32)')
   await expect(username).toHaveCSS('transition-duration', '0.46s, 0.46s, 0.46s')
   await signIn(page)
+  await expect(page).not.toHaveURL(/\/login/)
 
   await page.goto('/manage/docs/' + startId + '/edit')
   const editor = page.getByRole('textbox', { name: 'Markdown 正文' })
@@ -37,12 +65,15 @@ test('表单和 Markdown 使用贴边的聚焦过渡', async ({ page }) => {
   await expect.poll(editorFrame).toEqual(['rgba(0, 0, 0, 0)', '1px', '0.46s'])
 })
 
-test('深层登录回跳、主题、小屏目录和键盘搜索', async ({ page }) => {
+test('深层登录回跳、主题、小屏目录和键盘搜索', async ({ page, request }) => {
+  const startId = await seed(request, true)
   await page.setViewportSize({ width: 375, height: 760 })
   await page.goto('/docs/' + startId)
   await expect(page).toHaveURL(/login\?redirect=/)
   await signIn(page)
+  await expect(page.locator('.feedback-toast')).toContainText('登录成功')
   await expect(page.getByRole('heading', { name: '快速入门', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: '编辑文档' })).toHaveCount(0)
   await page.getByRole('button', { name: '打开目录' }).click()
   await expect(page.getByRole('dialog').getByRole('link', { name: 'Markdown 写作指南' })).toBeVisible()
   await page.keyboard.press('Escape')
@@ -72,7 +103,7 @@ test('深层登录回跳、主题、小屏目录和键盘搜索', async ({ page 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375)
   await page.setViewportSize({ width: 760, height: 375 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(760)
-  await page.getByLabel('演示账号', { exact: true }).click()
+  await page.getByLabel('账号菜单', { exact: true }).click()
   await page.getByRole('button', { name: '退出登录' }).click()
   await expect(page.getByRole('heading', { name: '登录知识库' })).toBeVisible()
 })
@@ -84,6 +115,7 @@ test('导入、发布、搜索隔离、历史恢复和重新发布', async ({ pa
   await page.getByRole('textbox', { name: '目录名称' }).fill('测试目录')
   await page.getByRole('dialog').getByRole('button', { name: '新建目录' }).click()
   await expect(page.getByRole('heading', { name: '测试目录' })).toBeVisible()
+  await expect(page.locator('.feedback-toast')).toContainText('目录创建成功')
   await page.getByRole('button', { name: '新建目录' }).click()
   await page.getByRole('textbox', { name: '目录名称' }).fill('子目录')
   await page.getByRole('dialog').getByRole('button', { name: '新建目录' }).click()
@@ -103,6 +135,7 @@ test('导入、发布、搜索隔离、历史恢复和重新发布', async ({ pa
   })
   await page.getByRole('dialog').getByRole('button', { name: '导入 Markdown' }).click()
   await expect(page.getByRole('textbox', { name: '文档标题' })).toHaveValue('导入文档')
+  await expect(page.locator('.feedback-toast')).toContainText('已创建草稿')
   await page.getByRole('button', { name: '搜索文档' }).click()
   await page.getByRole('combobox', { name: '搜索已发布文档' }).fill('唯一旧稿关键词')
   await expect(page.getByText('没有找到相关文档', { exact: false })).toBeVisible()
@@ -115,7 +148,11 @@ test('导入、发布、搜索隔离、历史恢复和重新发布', async ({ pa
   await expect(page.locator('.markdown [id="heading-重复标题-2"]')).toBeFocused()
   await expect(page.locator('.markdown script, .markdown a[href^="javascript"], .markdown img')).toHaveCount(0)
   await expect(page.locator('.markdown')).toContainText('请使用可访问的 HTTPS 图片地址')
-  await page.getByRole('link', { name: '编辑文档' }).click()
+  await expect(page.getByRole('link', { name: '编辑文档' })).toHaveCount(0)
+  await page.getByRole('navigation', { name: '工作区' }).getByRole('link', { name: '管理' }).click()
+  await page.getByRole('main').getByRole('link', { name: /^测试目录/ }).click()
+  await page.getByRole('main').getByRole('link', { name: /^子目录/ }).click()
+  await page.getByRole('main').getByRole('link', { name: '导入文档', exact: true }).click()
   await page.getByRole('textbox', { name: '文档标题' }).fill('导入文档新版')
   const editor = page.getByRole('textbox', { name: 'Markdown 正文' })
   await editor.fill('## 更新内容\n\n唯一新稿关键词')
@@ -127,6 +164,7 @@ test('导入、发布、搜索隔离、历史恢复和重新发布', async ({ pa
   await page.getByRole('button', { name: '恢复为草稿' }).click()
   await page.getByRole('button', { name: '确认恢复' }).click()
   await expect(page.getByRole('textbox', { name: '文档标题' })).toHaveValue('导入文档')
+  await expect(page.locator('.feedback-toast')).toContainText('历史版本已恢复为草稿')
   await expect(page.getByText('有未发布修改', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '搜索文档' }).click()
   await page.getByRole('combobox', { name: '搜索已发布文档' }).fill('唯一新稿关键词')
@@ -147,7 +185,6 @@ test('两标签页草稿冲突保留本地输入，允许合并', async ({ page,
   await expect(page.getByRole('heading', { name: '编辑文档' })).toBeVisible()
   const second = await context.newPage()
   await second.goto(page.url())
-  await signIn(second)
   await expect(second.getByRole('heading', { name: '编辑文档' })).toBeVisible()
   const firstTitle = page.getByRole('textbox', { name: '文档标题' })
   const secondTitle = second.getByRole('textbox', { name: '文档标题' })
@@ -166,4 +203,120 @@ test('两标签页草稿冲突保留本地输入，允许合并', async ({ page,
   await expect(second.getByText('已保存', { exact: true })).toBeVisible()
   await page.reload()
   await expect(firstTitle).toHaveValue('第二处修改')
+})
+
+test('会话失效时保留未保存的输入并可重新登录', async ({ page, context, request }) => {
+  const id = await seed(request, false)
+  await page.goto('/manage/docs/' + id + '/edit')
+  await signIn(page)
+  const title = page.getByRole('textbox', { name: '文档标题' })
+  await expect(title).toBeVisible()
+  if (live) await context.clearCookies()
+  else await page.route('**/api/v1/documents/' + id + '/draft', route => route.fulfill({
+    status: 401, json: { code: 'UNAUTHENTICATED', message: '请先登录。' },
+  }), { times: 1 })
+  await title.fill('会话失效时保留的输入')
+  await title.press('Control+s')
+  await page.getByRole('button', { name: '重新登录' }).click()
+  await signIn(page)
+  await expect(title).toHaveValue('会话失效时保留的输入')
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(title).toHaveValue('会话失效时保留的输入')
+})
+
+async function pickAction(page: Page, menu: string, action: string) {
+  const trigger = page.getByLabel(menu, { exact: true })
+  await trigger.click()
+  await trigger.locator('..').getByRole('button', { name: action, exact: true }).click()
+}
+
+test('目录改名处理接口缺失和重名，空目录确认后删除', async ({ page }) => {
+  test.skip(live, '新增管理接口通过契约夹具验证。')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto('/manage')
+  await signIn(page)
+  await page.getByRole('button', { name: '新建目录' }).click()
+  const create = page.getByRole('dialog', { name: '新建目录' })
+  const parent = create.getByRole('combobox', { name: '父目录' })
+  await expect(parent).toHaveCSS('min-height', '38px')
+  if (await parent.evaluate(() => CSS.supports('appearance', 'base-select') && CSS.supports('selector(::picker(select))'))) {
+    await parent.press('Space')
+    await expect.poll(() => parent.evaluate(el => el.matches(':open'))).toBe(true)
+    expect(await parent.evaluate(el => getComputedStyle(el, '::picker(select)').backgroundColor)).toBe('rgb(255, 255, 255)')
+    await page.keyboard.press('Escape')
+    await expect(create).toBeVisible()
+  }
+  await create.getByRole('textbox', { name: '目录名称' }).fill('临时分类')
+  await create.getByRole('button', { name: '新建目录' }).click()
+  await expect(page.getByRole('heading', { name: '临时分类' })).toBeVisible()
+  const id = new URL(page.url()).searchParams.get('folder')
+  await pickAction(page, '操作当前目录', '编辑目录')
+  const edit = page.getByRole('dialog', { name: '编辑目录' })
+  const name = edit.getByRole('textbox', { name: '目录名称' })
+  await expect(name).toHaveValue('临时分类')
+  await page.route('**/api/v1/directories/' + id, route => route.fulfill({ status: 405 }), { times: 1 })
+  await name.fill('使用指南')
+  await edit.getByRole('button', { name: '保存名称' }).click()
+  await expect(edit.getByRole('alert')).toContainText('尚未提供此接口')
+  await expect(page.getByRole('heading', { name: '临时分类' })).toBeVisible()
+  await edit.getByRole('button', { name: '保存名称' }).click()
+  await expect(edit.getByRole('alert')).toContainText('同级目录已存在')
+  await expect(name).toHaveValue('使用指南')
+  await name.fill('新的分类')
+  await edit.getByRole('button', { name: '保存名称' }).click()
+  await expect(page.getByRole('heading', { name: '新的分类' })).toBeVisible()
+  await expect(page.locator('.feedback-toast')).toHaveText('目录名称已更新')
+  await pickAction(page, '操作当前目录', '删除目录')
+  await page.getByRole('button', { name: '确认删除' }).click()
+  await expect(page.getByRole('heading', { name: '管理知识库' })).toBeVisible()
+  await expect(page.getByRole('link', { name: '新的分类' })).toHaveCount(0)
+  await expect(page.locator('.feedback-toast')).toHaveText('目录删除成功')
+  await pickAction(page, '操作目录 使用指南', '删除目录')
+  await page.getByRole('button', { name: '确认删除' }).click()
+  await expect(page.getByRole('alert')).toContainText('目录仍有内容')
+})
+
+test('隐藏目录继承可见性，文档可独立显示并删除', async ({ page, context }) => {
+  test.skip(live, '新增管理接口通过契约夹具验证。')
+  test.setTimeout(60000)
+  await page.goto('/manage')
+  await signIn(page)
+  await pickAction(page, '操作目录 使用指南', '从阅读端隐藏')
+  await page.getByRole('button', { name: '确认隐藏' }).click()
+  await expect(page.locator('.folder-card')).toContainText('阅读端已隐藏')
+  await page.getByRole('main').getByRole('link', { name: /使用指南/ }).click()
+  const document = page.locator('.document-row').filter({ hasText: '快速入门' })
+  await expect(document).toContainText('随上级隐藏')
+  const reader = await context.newPage()
+  await reader.goto('/docs/' + starterId)
+  await expect(reader.getByRole('heading', { name: '找不到这篇文档' })).toBeVisible()
+  await pickAction(page, '操作文档 快速入门', '从阅读端隐藏')
+  await page.getByRole('button', { name: '确认隐藏' }).click()
+  await expect(document).toContainText('阅读端已隐藏')
+  await pickAction(page, '操作当前目录', '在阅读端显示')
+  await page.getByRole('button', { name: '确认显示' }).click()
+  await expect(document).toContainText('阅读端已隐藏')
+  await page.getByRole('button', { name: '搜索文档' }).click()
+  await page.getByRole('combobox', { name: '搜索已发布文档' }).fill('快速入门')
+  await expect(page.getByText('没有找到相关文档，试试其他关键词。')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await pickAction(page, '操作文档 快速入门', '在阅读端显示')
+  await page.getByRole('button', { name: '确认显示' }).click()
+  await expect(document).toContainText('允许阅读端显示')
+  await reader.reload()
+  await expect(reader.getByRole('heading', { name: '快速入门', exact: true })).toBeVisible()
+  await pickAction(page, '操作文档 快速入门', '删除文档')
+  const confirm = page.getByRole('dialog', { name: '删除文档' })
+  await expect(confirm.getByRole('button', { name: '取消' })).toBeFocused()
+  await confirm.getByRole('button', { name: '取消' }).click()
+  await expect(document).toBeVisible()
+  await pickAction(page, '操作文档 快速入门', '删除文档')
+  await confirm.getByRole('button', { name: '确认删除' }).click()
+  await expect(document).toHaveCount(0)
+  await expect(page.locator('.feedback-toast')).toHaveText('文档删除成功')
+  await reader.reload()
+  await expect(reader.getByRole('heading', { name: '找不到这篇文档' })).toBeVisible()
+  await page.setViewportSize({ width: 375, height: 760 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375)
 })

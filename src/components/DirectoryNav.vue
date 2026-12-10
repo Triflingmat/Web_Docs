@@ -10,18 +10,14 @@ const props = defineProps<{ manage: boolean }>()
 const emit = defineEmits<{ navigate: [] }>()
 const route = useRoute()
 const library = useLibrary()
-const currentDoc = computed(() => library.data.documents.find(doc => doc.id === route.params.id))
+const tree = computed(() => library.trees[props.manage ? 'manage' : 'read'])
+const currentDoc = computed(() => tree.value.documents.find(doc => doc.id === route.params.id))
 const selected = computed(() => typeof route.query.folder === 'string' ? route.query.folder : currentDoc.value?.directoryId ?? null)
-const readFolders = computed(() => new Set(library.published.flatMap(doc => directoryPath(library.data.directories, doc.directoryId).map(folder => folder.id))))
-const tree = computed(() => props.manage ? library.data : {
-  directories: library.data.directories.filter(folder => readFolders.value.has(folder.id)),
-  documents: library.published,
-})
 const expanded = ref(new Set<string>())
 const firstFolder = computed(() => tree.value.directories.find(folder => !folder.parentId)?.id)
 watch(firstFolder, id => { if (id) expanded.value.add(id) }, { immediate: true })
-watch([selected, () => props.manage], ([id]) => {
-  for (const folder of directoryPath(library.data.directories, id)) expanded.value.add(folder.id)
+watch([selected, () => tree.value.directories], ([id, directories]) => {
+  for (const folder of directoryPath(directories, id)) expanded.value.add(folder.id)
 }, { immediate: true })
 function toggle(id: string) {
   if (expanded.value.has(id)) expanded.value.delete(id)
@@ -45,7 +41,6 @@ function toggle(id: string) {
       <RouterLink class="sidebar-link" :to="manage ? '/' : '/manage'" @click="emit('navigate')">
         {{ manage ? '返回阅读区' : '管理知识库' }} <ArrowUpRight :size="15" />
       </RouterLink>
-      <span class="offline-label"><i></i> 本地工作区</span>
     </div>
   </nav>
 </template>

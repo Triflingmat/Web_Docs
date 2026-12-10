@@ -1,22 +1,26 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
-import { ArrowLeft, ChevronRight, ListTree, Pencil } from '@lucide/vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { ArrowLeft, ChevronRight, ListTree } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppDialog from '../components/AppDialog.vue'
 import DialogTransition from '../components/DialogTransition.vue'
 import MarkdownBody from '../components/MarkdownBody.vue'
-import { currentVersion, directoryPath, formatDate } from '../lib/library'
+import { api } from '../api'
+import { errorMessage } from '../api/http'
+import { notFound, useResource } from '../composables/useResource'
+import { directoryPath, formatDate } from '../lib/library'
 import { renderMarkdown } from '../lib/markdown'
 import { useLibrary } from '../stores/library'
 
 const library = useLibrary()
 const route = useRoute()
 const router = useRouter()
-const doc = computed(() => library.published.find(item => item.id === route.params.id))
-const version = computed(() => doc.value && currentVersion(doc.value))
-const path = computed(() => directoryPath(library.data.directories, doc.value?.directoryId ?? null))
+const id = String(route.params.id)
+const { value: version, loading, error, load } = useResource(signal => api.published(id, signal))
+const path = computed(() => directoryPath(library.trees.read.directories, version.value?.directoryId ?? null))
 const outline = computed(() => version.value ? renderMarkdown(version.value.markdown).headings : [])
 const outlineOpen = ref(false)
+onMounted(load)
 
 function focusHeading(id: string, behavior: ScrollBehavior) {
   const section = document.getElementById(id)
@@ -41,14 +45,13 @@ async function jump(id: string) {
 </script>
 
 <template>
-  <div v-if="doc && version" class="page read-page">
+  <div v-if="version" class="page read-page">
     <div class="breadcrumbs"><RouterLink to="/">首页</RouterLink><template v-for="folder in path" :key="folder.id"><ChevronRight :size="13" /><span>{{ folder.name }}</span></template><ChevronRight :size="13" /><strong>{{ version.title }}</strong></div>
     <div class="read-grid">
       <article class="read-article">
         <header class="document-header">
           <h1>{{ version.title }}</h1>
-          <div class="document-meta"><span class="tag">V{{ version.number }}</span><span>发布于 {{ formatDate(version.publishedAt) }}</span>
-            <RouterLink class="button" :to="{ name: 'edit', params: { id: doc.id } }"><Pencil :size="15" />编辑文档</RouterLink>
+          <div class="document-meta"><span class="tag">V{{ version.versionNo }}</span><span>发布于 {{ formatDate(version.publishedAt) }}</span>
             <button v-if="outline.length" class="button outline-trigger" @click="outlineOpen = true"><ListTree :size="16" />页内大纲</button>
           </div>
         </header>
@@ -68,5 +71,9 @@ async function jump(id: string) {
       </AppDialog>
     </DialogTransition>
   </div>
-  <div v-else class="page page-status"><h1>找不到这篇文档</h1><p>请从阅读目录选择一篇已发布的文档。</p><RouterLink class="button primary" to="/">返回首页</RouterLink></div>
+  <div v-else class="page page-status">
+    <p v-if="loading" role="status">正在读取文档…</p>
+    <template v-else-if="notFound(error)"><h1>找不到这篇文档</h1><p>请从阅读目录选择一篇已发布的文档。</p><RouterLink class="button primary" to="/">返回首页</RouterLink></template>
+    <template v-else><h1>无法读取文档</h1><p role="alert">{{ errorMessage(error, '请稍后重试。') }}</p><button class="button primary" @click="load">重试</button></template>
+  </div>
 </template>

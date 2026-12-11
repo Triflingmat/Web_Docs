@@ -5,6 +5,7 @@ import AnimatedDisclosure from '../components/AnimatedDisclosure.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { directoryPath } from '../lib/library'
 import { useLibrary } from '../stores/library'
+import UiButton from '../components/UiButton.vue'
 
 const store = useLibrary()
 const route = useRoute()
@@ -44,11 +45,11 @@ function choose(id: string) {
         <div class="section-heading"><h2 id="categories-heading">浏览目录</h2><span>{{ categories.length }} 个目录</span></div>
         <div class="category-list">
           <template v-for="folder in categories" :key="folder.id">
-            <button class="category-row" :aria-expanded="filtered?.id === folder.id" @click="choose(folder.id)">
+            <UiButton class="category-row" :aria-expanded="filtered?.id === folder.id" @click="choose(folder.id)">
               <span class="category-icon"><component :is="folder.icon" :size="20" /></span>
               <span class="category-title"><strong>{{ folder.name }}</strong><small>{{ folder.documents.length }} 篇文档</small></span>
               <ArrowDown v-if="filtered?.id === folder.id" :size="17" /><ArrowUpRight v-else :size="17" />
-            </button>
+            </UiButton>
             <AnimatedDisclosure :open="filtered?.id === folder.id">
               <ul class="category-documents" :aria-label="folder.name">
                 <li v-for="doc in folder.documents" :key="doc.id"><RouterLink :to="{ name: 'read', params: { id: doc.id } }"><FileText :size="16" />{{ doc.title }}</RouterLink></li>

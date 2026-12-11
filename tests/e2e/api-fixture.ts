@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { BrowserContext } from '@playwright/test'
-import type { Content, Directory, DirectoryId, DraftDocument, TreeNode, VersionDetail } from '../../src/api/types'
+import type { Content, CurrentUser, Directory, DirectoryId, DraftDocument, TreeNode, VersionDetail } from '../../src/api/types'
 import { directoryPath, sameContent } from '../../src/lib/library'
 
 const guides = '333888f0-ac3c-4ef4-aaa1-d396c4211001'
@@ -20,7 +20,10 @@ export async function installApiFixture(context: BrowserContext) {
   const drafts = new Map<string, DraftDocument>()
   const versions = new Map<string, VersionDetail[]>()
   const documentVisibility = new Map<string, boolean>()
-  let user: string | undefined
+  let signedIn = false
+  const user: CurrentUser = { username: testCredentials.username, displayName: '知识库管理员', avatarUrl: null }
+  let password = testCredentials.password
+  let avatar: File | undefined
   let token = randomUUID()
   const date = () => new Date().toISOString()
   const latest = (id: string) => versions.get(id)?.[0]
@@ -80,17 +83,44 @@ export async function installApiFixture(context: BrowserContext) {
     if (method !== 'GET' && request.headers()['x-csrf-token'] !== token) return problem(403, 'CSRF_INVALID', 'CSRF 令牌已失效。')
     if (path === '/auth/login') {
       const credentials = new URLSearchParams(request.postData() ?? '')
-      if (credentials.get('username') !== testCredentials.username || credentials.get('password') !== testCredentials.password) {
+      if (credentials.get('username') !== user.username || credentials.get('password') !== password) {
         return problem(401, 'INVALID_CREDENTIALS', '账号或密码不匹配。')
       }
-      user = testCredentials.username
+      signedIn = true
       token = randomUUID()
       return route.fulfill({ status: 204 })
     }
-    if (!user) return problem(401, 'UNAUTHENTICATED', '请先登录。')
-    if (path === '/auth/me') return json({ username: user })
+    if (!signedIn) return problem(401, 'UNAUTHENTICATED', '请先登录。')
+    if (path === '/auth/me') return json(user)
+    if (path === '/auth/profile' && method === 'PATCH') {
+      const data = request.postDataJSON()
+      if (data.username !== user.username && data.currentPassword !== password) {
+        return problem(400, 'CURRENT_PASSWORD_INVALID', '当前密码不匹配。')
+      }
+      user.username = data.username
+      user.displayName = data.displayName
+      return json(user)
+    }
+    if (path === '/auth/password' && method === 'PUT') {
+      const data = request.postDataJSON()
+      if (data.currentPassword !== password) return problem(400, 'CURRENT_PASSWORD_INVALID', '当前密码不匹配。')
+      password = data.newPassword
+      return route.fulfill({ status: 204 })
+    }
+    if (path === '/auth/avatar') {
+      if (method === 'POST') {
+        const multipart = new Request(url, { method, headers: request.headers(), body: new Uint8Array(request.postDataBuffer()!) })
+        const file = (await multipart.formData()).get('file')
+        if (!(file instanceof File)) return problem(400, 'INVALID_AVATAR', '请选择图片。')
+        avatar = file
+        user.avatarUrl = '/api/v1/auth/avatar?v=' + randomUUID()
+        return json(user)
+      }
+      if (avatar) return route.fulfill({ contentType: avatar.type, body: Buffer.from(await avatar.arrayBuffer()) })
+      return problem(404, 'AVATAR_NOT_FOUND', '尚未上传头像。')
+    }
     if (path === '/auth/logout') {
-      user = undefined
+      signedIn = false
       token = randomUUID()
       return route.fulfill({ status: 204 })
     }
@@ -102,7 +132,7 @@ export async function installApiFixture(context: BrowserContext) {
       directories.push(directory)
       return json(directory, 201)
     }
-    const directoryMatch = /^\/directories\/([^/]+)(\/visibility)?$/.exec(path)
+    const directoryMatch = /^\/directories\/([^/]+)(\/visibility|\/location)?$/.exec(path)
     if (directoryMatch) {
       const directory = directories.find(item => item.id === directoryMatch[1])
       if (!directory) return problem(404, 'DIRECTORY_NOT_FOUND', '目录不存在。')
@@ -113,16 +143,20 @@ export async function installApiFixture(context: BrowserContext) {
         directories.splice(directories.indexOf(directory), 1)
         return route.fulfill({ status: 204 })
       }
-      if (directoryMatch[2]) {
+      if (directoryMatch[2] === '/visibility') {
         const { visibleInRead } = request.postDataJSON()
         directory.visibleInRead = visibleInRead
         return json({ id: directory.id, visibleInRead })
       }
-      const { name } = request.postDataJSON()
-      if (directories.some(dir => dir !== directory && dir.parentId === directory.parentId && dir.name === name)) {
+      const { name, parentId: requestedParent } = request.postDataJSON()
+      const parentId: DirectoryId = directoryMatch[2] === '/location' ? requestedParent : directory.parentId
+      if (parentId && !directories.some(dir => dir.id === parentId)) return problem(404, 'PARENT_DIRECTORY_NOT_FOUND', '父目录不存在。')
+      if (directoryPath(directories, parentId).some(dir => dir.id === directory.id)) return problem(409, 'DIRECTORY_MOVE_CYCLE', '不能移入自身或下级目录。')
+      if (directories.some(dir => dir !== directory && dir.parentId === parentId && dir.name === name)) {
         return problem(409, 'DIRECTORY_NAME_CONFLICT', '同级目录已存在。')
       }
       directory.name = name
+      directory.parentId = parentId
       return json(directory)
     }
     if (path === '/documents' || path === '/documents/import') {
@@ -162,7 +196,11 @@ export async function installApiFixture(context: BrowserContext) {
     const selected = history.find(item => item.versionNo === Number(versionNo))
     if (method === 'GET') {
       if (operation === 'draft') return json(draft)
+      if (operation === 'export') return route.fulfill({ contentType: 'text/markdown; charset=utf-8', body: draft.markdown })
       if (operation === 'versions' && !versionNo) return json(paginate(history))
+      if (operation === 'versions' && action === 'export' && selected) {
+        return route.fulfill({ contentType: 'text/markdown; charset=utf-8', body: selected.markdown })
+      }
       if (operation === 'versions') return selected ? json(selected) : problem(404, 'VERSION_NOT_FOUND', '版本不存在。')
       return history[0] && readable(draft) ? json(history[0]) : problem(404, 'DOCUMENT_NOT_PUBLISHED', '文档尚未发布或已隐藏。')
     }

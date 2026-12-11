@@ -7,6 +7,8 @@ yarn-error.log*
 lerna-debug.log*
 
 node_modules
+docs
+design-system
 dist
 dist-ssr
 *.local

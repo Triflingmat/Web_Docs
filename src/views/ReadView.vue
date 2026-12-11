@@ -11,6 +11,8 @@ import { notFound, useResource } from '../composables/useResource'
 import { directoryPath, formatDate } from '../lib/library'
 import { renderMarkdown } from '../lib/markdown'
 import { useLibrary } from '../stores/library'
+import { Tag } from 'ant-design-vue'
+import UiButton from '../components/UiButton.vue'
 
 const library = useLibrary()
 const route = useRoute()
@@ -51,8 +53,8 @@ async function jump(id: string) {
       <article class="read-article">
         <header class="document-header">
           <h1>{{ version.title }}</h1>
-          <div class="document-meta"><span class="tag">V{{ version.versionNo }}</span><span>发布于 {{ formatDate(version.publishedAt) }}</span>
-            <button v-if="outline.length" class="button outline-trigger" @click="outlineOpen = true"><ListTree :size="16" />页内大纲</button>
+          <div class="document-meta"><Tag class="tag">V{{ version.versionNo }}</Tag><span>发布于 {{ formatDate(version.publishedAt) }}</span>
+            <UiButton v-if="outline.length" class="button outline-trigger" @click="outlineOpen = true"><ListTree :size="16" />页内大纲</UiButton>
           </div>
         </header>
         <MarkdownBody v-if="version.markdown.trim()" :source="version.markdown" />
@@ -74,6 +76,6 @@ async function jump(id: string) {
   <div v-else class="page page-status">
     <p v-if="loading" role="status">正在读取文档…</p>
     <template v-else-if="notFound(error)"><h1>找不到这篇文档</h1><p>请从阅读目录选择一篇已发布的文档。</p><RouterLink class="button primary" to="/">返回首页</RouterLink></template>
-    <template v-else><h1>无法读取文档</h1><p role="alert">{{ errorMessage(error, '请稍后重试。') }}</p><button class="button primary" @click="load">重试</button></template>
+    <template v-else><h1>无法读取文档</h1><p role="alert">{{ errorMessage(error, '请稍后重试。') }}</p><UiButton class="button primary" @click="load">重试</UiButton></template>
   </div>
 </template>

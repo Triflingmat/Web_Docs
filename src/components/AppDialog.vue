@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { X } from '@lucide/vue'
+import UiButton from './UiButton.vue'
 
 const props = withDefaults(defineProps<{ title: string; description?: string; variant?: 'search' | 'drawer' | 'form'; dismissible?: boolean }>(), { dismissible: true })
 const emit = defineEmits<{ close: [] }>()
@@ -35,7 +36,7 @@ onBeforeUnmount(() => {
     <div class="dialog-content">
       <header class="dialog-header">
         <div><h2>{{ title }}</h2><p v-if="description">{{ description }}</p></div>
-        <button type="button" class="icon-button" aria-label="关闭" :disabled="!dismissible" @click="dismiss"><X :size="19" /></button>
+        <UiButton type="button" class="icon-button" aria-label="关闭" :disabled="!dismissible" @click="dismiss"><X :size="19" /></UiButton>
       </header>
       <slot :dismiss="dismiss" />
     </div>

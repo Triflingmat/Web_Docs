@@ -6,6 +6,8 @@ import { api } from '../api'
 import { errorMessage } from '../api/http'
 import type { Page, SearchHit } from '../api/types'
 import AppDialog from './AppDialog.vue'
+import { Input } from 'ant-design-vue'
+import UiButton from './UiButton.vue'
 
 const emit = defineEmits<{ close: [] }>()
 const router = useRouter()
@@ -82,14 +84,14 @@ function keyboard(event: KeyboardEvent) {
   <AppDialog title="搜索知识库" variant="search" @close="emit('close')">
     <div class="search-input">
       <Search :size="20" />
-      <input v-model="input" data-autofocus aria-label="搜索已发布文档" placeholder="搜索标题或正文…" role="combobox"
+      <Input v-model:value="input" data-autofocus aria-label="搜索已发布文档" placeholder="搜索标题或正文…" role="combobox"
         aria-autocomplete="list" aria-controls="search-results" :aria-expanded="showResults"
         :aria-activedescendant="showResults ? 'search-result-' + active : undefined"
-        @compositionstart="composing = true" @compositionend="composing = false" @keydown="keyboard">
+        @compositionstart="composing = true" @compositionend="composing = false" @keydown="keyboard" />
     </div>
     <p v-if="tooLong" class="dialog-message error" role="alert">搜索词最多 100 个字符，请缩短后重试。</p>
     <p v-else-if="pending" class="dialog-message" role="status">正在搜索…</p>
-    <div v-else-if="error" class="dialog-message"><p class="error" role="alert">{{ error }}</p><button class="button" @click="search(requestedPage)">重试</button></div>
+    <div v-else-if="error" class="dialog-message"><p class="error" role="alert">{{ error }}</p><UiButton class="button" @click="search(requestedPage)">重试</UiButton></div>
     <p v-else-if="!query" class="dialog-message">输入关键词以搜索已发布文档。</p>
     <p v-else-if="!visible.length" class="dialog-message" role="status">没有找到相关文档，试试其他关键词。</p>
     <ul v-show="showResults" id="search-results" :key="result?.page" ref="list" class="search-results" role="listbox" aria-label="搜索结果">
@@ -99,9 +101,9 @@ function keyboard(event: KeyboardEvent) {
       </li>
     </ul>
     <div v-if="result && result.total > size" class="pagination">
-      <button class="button" :disabled="pending || result.page <= 1" @click="search(result.page - 1)">上一页</button>
+      <UiButton class="button" :disabled="pending || result.page <= 1" @click="search(result.page - 1)">上一页</UiButton>
       <span>第 {{ result.page }} 页</span>
-      <button class="button" :disabled="pending || result.page * size >= result.total" @click="search(result.page + 1)">下一页</button>
+      <UiButton class="button" :disabled="pending || result.page * size >= result.total" @click="search(result.page + 1)">下一页</UiButton>
     </div>
     <div class="search-footer"><span><ArrowUp :size="13" /><ArrowDown :size="13" /> 选择</span><span><CornerDownLeft :size="13" /> 打开</span><span><kbd>Esc</kbd> 关闭</span></div>
   </AppDialog>

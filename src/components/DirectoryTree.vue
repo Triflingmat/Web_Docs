@@ -3,6 +3,7 @@ import { ChevronRight, FileText, Folder, FolderOpen } from '@lucide/vue'
 import AnimatedDisclosure from './AnimatedDisclosure.vue'
 import type { DirectoryId } from '../api/types'
 import type { Library } from '../lib/library'
+import UiButton from './UiButton.vue'
 
 defineProps<{ data: Library; parent: DirectoryId; expanded: Set<string>; manage: boolean; selected: DirectoryId; activeDocument?: string; depth: number }>()
 const emit = defineEmits<{ toggle: [id: string]; navigate: [] }>()
@@ -12,17 +13,17 @@ const emit = defineEmits<{ toggle: [id: string]; navigate: [] }>()
   <ul class="tree-list" :class="{ 'tree-nested': depth > 0 }">
     <li v-for="folder in data.directories.filter(item => item.parentId === parent)" :key="folder.id">
       <div class="tree-folder" :class="{ 'tree-selected': manage && selected === folder.id }">
-        <button v-if="manage" type="button" class="tree-toggle" :aria-expanded="expanded.has(folder.id)"
+        <UiButton v-if="manage" type="button" class="tree-toggle" :aria-expanded="expanded.has(folder.id)"
           :aria-label="(expanded.has(folder.id) ? '折叠' : '展开') + folder.name" @click="emit('toggle', folder.id)">
           <ChevronRight :size="14" :class="{ rotated: expanded.has(folder.id) }" />
-        </button>
+        </UiButton>
         <RouterLink v-if="manage" class="tree-line" :to="{ name: 'manage', query: { folder: folder.id } }" @click="emit('navigate')">
           <component :is="expanded.has(folder.id) ? FolderOpen : Folder" :size="16" /><span>{{ folder.name }}</span>
         </RouterLink>
-        <button v-else type="button" class="tree-line tree-folder-button" :aria-expanded="expanded.has(folder.id)" @click="emit('toggle', folder.id)">
+        <UiButton v-else type="button" class="tree-line tree-folder-button" :aria-expanded="expanded.has(folder.id)" @click="emit('toggle', folder.id)">
           <ChevronRight :size="14" :class="{ rotated: expanded.has(folder.id) }" />
           <component :is="expanded.has(folder.id) ? FolderOpen : Folder" :size="16" /><span>{{ folder.name }}</span>
-        </button>
+        </UiButton>
       </div>
       <AnimatedDisclosure :open="expanded.has(folder.id)">
         <DirectoryTree :data="data" :parent="folder.id" :expanded="expanded" :manage="manage"

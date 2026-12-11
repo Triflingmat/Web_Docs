@@ -32,6 +32,7 @@ interface RequestOptions {
   body?: FormData | URLSearchParams | Record<string, unknown>
   signal?: AbortSignal
   public?: boolean
+  responseType?: 'blob'
 }
 
 let csrfRequest: Promise<CsrfToken> | undefined
@@ -62,7 +63,7 @@ async function readError(response: Response): Promise<ApiError> {
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const version = sessionVersion
   const method = options.method ?? 'GET'
-  const headers = new Headers({ Accept: 'application/json' })
+  const headers = new Headers({ Accept: options.responseType === 'blob' ? 'text/markdown, application/json' : 'application/json' })
   let body: BodyInit | undefined
   if (method !== 'GET') {
     const csrf = await refreshCsrf()
@@ -78,7 +79,16 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   try {
     const response = await fetch(PREFIX + path, { method, headers, body, signal, credentials: 'same-origin', cache: 'no-store' })
-    if (response.ok) return response.status === 204 ? undefined as T : await response.json() as T
+    if (response.ok) {
+      if (response.status === 204) return undefined as T
+      if (options.responseType === 'blob') {
+        if (!/^text\/markdown(?:;|$)/i.test(response.headers.get('Content-Type') ?? '')) {
+          throw new ApiError(response.status, { code: 'INVALID_EXPORT', message: '服务未返回 Markdown 文件。' })
+        }
+        return await response.blob() as T
+      }
+      return await response.json() as T
+    }
     const error = await readError(response)
     if (error.status === 401 && !options.public && version === sessionVersion) onExpired?.()
     if (error.code === 'CSRF_INVALID' && version === sessionVersion) {

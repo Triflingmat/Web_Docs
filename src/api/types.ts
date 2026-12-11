@@ -3,7 +3,10 @@ export type TreeView = 'read' | 'manage'
 export type DocumentStatus = 'DRAFT_ONLY' | 'PUBLISHED' | 'PENDING_CHANGES'
 
 export interface Credentials { username: string; password: string }
-export interface CurrentUser { username: string }
+export interface CurrentUser { username: string; displayName?: string | null; avatarUrl?: string | null }
+export interface ProfileUpdate { displayName: string; username: string; currentPassword?: string }
+export interface PasswordUpdate { currentPassword: string; newPassword: string }
+export type ResourceAction = 'rename' | 'visibility' | 'delete'
 export interface CsrfToken { headerName: string; token: string }
 export interface FieldError { field: string; message: string }
 export interface ErrorBody {

@@ -32,7 +32,7 @@ function toggle(id: string) {
         :class="{ 'tree-selected': (!manage && route.name === 'home') || (manage && route.name === 'manage' && !selected) }" @click="emit('navigate')">
         <House :size="17" /><span>{{ manage ? '根目录' : '知识库首页' }}</span>
       </RouterLink>
-      <div class="sidebar-label"><span>{{ manage ? '管理目录' : '文档目录' }}</span><span class="sidebar-count">{{ tree.directories.length }}</span></div>
+      <div class="sidebar-label"><span>{{ '文档目录' }}</span><span class="sidebar-count">{{ tree.directories.length }}</span></div>
       <DirectoryTree :data="tree" :parent="null" :expanded="expanded" :manage="manage" :selected="selected"
         :active-document="currentDoc?.id" :depth="0" @toggle="toggle" @navigate="emit('navigate')" />
       <p v-if="!tree.documents.length && !tree.directories.length" class="directory-empty">目录为空</p>

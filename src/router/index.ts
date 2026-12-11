@@ -8,6 +8,7 @@ export const router = createRouter({
     { path: '/', name: 'home', component: () => import('../views/HomeView.vue') },
     { path: '/docs/:id', name: 'read', component: () => import('../views/ReadView.vue') },
     { path: '/manage', name: 'manage', component: () => import('../views/ManageView.vue') },
+    { path: '/profile', name: 'profile', component: () => import('../views/ProfileView.vue') },
     { path: '/manage/docs/:id/edit', name: 'edit', component: () => import('../views/EditView.vue') },
     { path: '/manage/docs/:id/history', name: 'history', component: () => import('../views/HistoryView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },

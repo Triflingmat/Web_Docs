@@ -1,10 +1,11 @@
 import { resetSessionRequests, refreshCsrf, request } from './http'
 import type {
   Content, Credentials, CurrentUser, Directory, DirectoryId, DraftDocument, ManagedResource, Page,
-  Publication, PublishedDocument, ReadVisibility, SearchHit, TreeNode, TreeView, VersionDetail, VersionSummary,
+  PasswordUpdate, ProfileUpdate, Publication, PublishedDocument, ReadVisibility, SearchHit, TreeNode, TreeView, VersionDetail, VersionSummary,
 } from './types'
 
 const documentPath = (id: string) => '/documents/' + encodeURIComponent(id)
+const versionPath = (id: string, versionNo: number) => documentPath(id) + '/versions/' + versionNo
 const managedPath = (resource: ManagedResource, id: string) => '/' + resource + '/' + encodeURIComponent(id)
 const pagination = (page: number, size: number) => ({ page: String(page), size: String(size) })
 
@@ -18,6 +19,13 @@ export const api = {
     void refreshCsrf().catch(() => {})
   },
   me: () => request<CurrentUser>('/auth/me', { public: true }),
+  updateProfile: (body: ProfileUpdate) => request<CurrentUser>('/auth/profile', { method: 'PATCH', body: { ...body } }),
+  updatePassword: (body: PasswordUpdate) => request<void>('/auth/password', { method: 'PUT', body: { ...body } }),
+  uploadAvatar(file: File) {
+    const body = new FormData()
+    body.append('file', file)
+    return request<CurrentUser>('/auth/avatar', { method: 'POST', body })
+  },
   async signOut() {
     await request<void>('/auth/logout', { method: 'POST' })
     resetSessionRequests()
@@ -27,6 +35,8 @@ export const api = {
     request<Directory>('/directories', { method: 'POST', body: { parentId, name } }),
   renameDirectory: (id: string, name: string) =>
     request<Directory>(managedPath('directories', id), { method: 'PATCH', body: { name } }),
+  moveDirectory: (id: string, parentId: DirectoryId, name: string) =>
+    request<Directory>(managedPath('directories', id) + '/location', { method: 'PATCH', body: { parentId, name } }),
   deleteResource: (resource: ManagedResource, id: string) =>
     request<void>(managedPath(resource, id), { method: 'DELETE' }),
   updateReadVisibility: (resource: ManagedResource, id: string, visibleInRead: boolean) =>
@@ -42,6 +52,7 @@ export const api = {
   },
   published: (id: string, signal?: AbortSignal) => request<PublishedDocument>(documentPath(id), { signal }),
   draft: (id: string, signal?: AbortSignal) => request<DraftDocument>(documentPath(id) + '/draft', { signal }),
+  exportDocument: (id: string) => request<Blob>(documentPath(id) + '/export', { responseType: 'blob' }),
   save: (id: string, draftRevision: number, content: Content) =>
     request<DraftDocument>(documentPath(id) + '/draft', { method: 'PUT', body: { ...content, draftRevision } }),
   publish: (id: string, draftRevision: number, changeNote?: string) =>
@@ -49,9 +60,11 @@ export const api = {
   versions: (id: string, page: number, size: number, signal?: AbortSignal) =>
     request<Page<VersionSummary>>(documentPath(id) + '/versions?' + new URLSearchParams(pagination(page, size)), { signal }),
   version: (id: string, versionNo: number, signal?: AbortSignal) =>
-    request<VersionDetail>(documentPath(id) + '/versions/' + versionNo, { signal }),
+    request<VersionDetail>(versionPath(id, versionNo), { signal }),
+  exportVersion: (id: string, versionNo: number) =>
+    request<Blob>(versionPath(id, versionNo) + '/export', { responseType: 'blob' }),
   restore: (id: string, versionNo: number, draftRevision: number) =>
-    request<DraftDocument>(documentPath(id) + '/versions/' + versionNo + '/restore', { method: 'POST', body: { draftRevision } }),
+    request<DraftDocument>(versionPath(id, versionNo) + '/restore', { method: 'POST', body: { draftRevision } }),
   search: (q: string, page: number, size: number, signal?: AbortSignal) =>
     request<Page<SearchHit>>('/search?' + new URLSearchParams({ q, ...pagination(page, size) }), { signal }),
 }

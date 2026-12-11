@@ -12,6 +12,8 @@ import { directoryPath, documentStatus } from '../lib/library'
 import { useFeedback } from '../stores/feedback'
 import { useLibrary } from '../stores/library'
 import { useSession } from '../stores/session'
+import { Input, Tag, Textarea } from 'ant-design-vue'
+import UiButton from './UiButton.vue'
 
 const props = defineProps<{ doc: DraftDocument }>()
 const { title, markdown, server, composing, saving, publishing, status, error, blocked, conflict, conflictPending, checkingConflict,
@@ -71,11 +73,11 @@ function saveMerged() {
 <template>
   <div class="page editor-page">
     <nav class="breadcrumbs" aria-label="当前位置"><RouterLink to="/manage">管理</RouterLink><ChevronRight :size="13" /><RouterLink :to="{ name: 'manage', query: doc.directoryId ? { folder: doc.directoryId } : {} }">返回所属目录</RouterLink><ChevronRight :size="13" /><strong>编辑文档</strong></nav>
-    <header class="page-heading"><div><h1>编辑文档</h1><div class="editor-meta"><span class="tag" :class="{ 'tag-accent': server.status !== 'PUBLISHED' }">{{ documentStatus(server.status) }}</span><span role="status">{{ status }}</span></div></div>
+    <header class="page-heading"><div><h1>编辑文档</h1><div class="editor-meta"><Tag class="tag" :class="{ 'tag-accent': server.status !== 'PUBLISHED' }">{{ documentStatus(server.status) }}</Tag><span role="status">{{ status }}</span></div></div>
       <div class="action-row">
         <RouterLink class="button" :to="{ name: 'history', params: { id: doc.id } }"><History :size="17" />版本历史</RouterLink>
-        <button class="button" :disabled="saving || publishing || blocked" @click="saveManually"><Save :size="16" />{{ error ? '重试保存' : '保存草稿' }}</button>
-        <button class="button primary" :disabled="!canPublish" @click="openPublish"><Upload :size="16" />{{ recoveringPublication ? '核对发布状态' : '发布' }}</button>
+        <UiButton class="button" :disabled="saving || publishing || blocked" @click="saveManually"><Save :size="16" />{{ error ? '重试保存' : '保存草稿' }}</UiButton>
+        <UiButton class="button primary" :disabled="!canPublish" @click="openPublish"><Upload :size="16" />{{ recoveringPublication ? '核对发布状态' : '发布' }}</UiButton>
       </div>
     </header>
     <div v-if="publishedVersion" class="notice">
@@ -83,14 +85,14 @@ function saveMerged() {
       <span v-else>已发布 V{{ publishedVersion }}，当前在阅读端隐藏。</span>
     </div>
     <div v-if="conflict" class="notice conflict-notice"><p role="alert">此草稿已在其他标签页中更新。自动保存已暂停，当前输入已保留。</p>
-      <div class="action-row"><button class="button" @click="compareOpen = true">对照最新草稿</button><button class="button" @click="reloadDraft">重新加载草稿</button><button class="button primary" @click="saveMerged">保存合并内容</button></div>
+      <div class="action-row"><UiButton class="button" @click="compareOpen = true">对照最新草稿</UiButton><UiButton class="button" @click="reloadDraft">重新加载草稿</UiButton><UiButton class="button primary" @click="saveMerged">保存合并内容</UiButton></div>
     </div>
-    <div v-else-if="conflictPending" class="notice conflict-notice"><p>发现草稿版本冲突，当前输入已保留。</p><button class="button" :disabled="!session.active || checkingConflict" @click="loadConflict">{{ checkingConflict ? '正在读取…' : '读取最新草稿' }}</button></div>
-    <label class="field editor-title">文档标题<input v-model="title" :disabled="publishing" required :aria-invalid="!!error && !title.trim()" aria-describedby="draft-error" @compositionstart="composing = true" @compositionend="composing = false"></label>
+    <div v-else-if="conflictPending" class="notice conflict-notice"><p>发现草稿版本冲突，当前输入已保留。</p><UiButton class="button" :disabled="!session.active || checkingConflict" @click="loadConflict">{{ checkingConflict ? '正在读取…' : '读取最新草稿' }}</UiButton></div>
+    <label class="field editor-title">文档标题<Input v-model:value="title" :disabled="publishing" required :aria-invalid="!!error && !title.trim()" aria-describedby="draft-error" @compositionstart="composing = true" @compositionend="composing = false" /></label>
     <p v-if="error" id="draft-error" class="error" role="alert">{{ error }}</p>
     <div class="editor-tabs" aria-label="切换编辑区域">
-      <button class="button" :aria-pressed="pane === 'edit'" @click="pane = 'edit'"><Pencil :size="15" />编辑</button>
-      <button class="button" :aria-pressed="pane === 'preview'" @click="pane = 'preview'"><Eye :size="16" />预览</button>
+      <UiButton class="button" :aria-pressed="pane === 'edit'" @click="pane = 'edit'"><Pencil :size="15" />编辑</UiButton>
+      <UiButton class="button" :aria-pressed="pane === 'preview'" @click="pane = 'preview'"><Eye :size="16" />预览</UiButton>
     </div>
     <div class="editor-grid" :data-pane="pane">
       <section class="editor-pane"><h2><Pencil :size="15" /> Markdown</h2><MarkdownEditor v-model="markdown" :disabled="publishing" @composing="composing = $event" /></section>
@@ -102,15 +104,15 @@ function saveMerged() {
       <AppDialog v-if="publishOpen" v-slot="{ dismiss }" title="发布文档" variant="form" :description="visibleInRead ? '发布后，此版本会出现在阅读目录和搜索结果中。' : '发布会生成新版本，文档在阅读端继续隐藏。'" :dismissible="!publishing" @close="publishOpen = false">
         <form class="dialog-form stack" @submit.prevent="submit">
           <p v-if="recoveringPublication">将核对草稿和最近发布版本。</p>
-          <label v-else class="field">发布说明（可选）<textarea v-model="note" data-autofocus rows="3" :disabled="publishing" placeholder="简要描述这次更新"></textarea></label>
+          <label v-else class="field">发布说明（可选）<Textarea v-model:value="note" data-autofocus :rows="3" :disabled="publishing" placeholder="简要描述这次更新" /></label>
           <p v-if="publishError" class="error" role="alert">{{ publishError }}</p>
-          <div class="dialog-actions"><button class="button" type="button" :disabled="publishing" @click="dismiss">取消</button><button class="button primary" :disabled="publishing || !session.active">{{ publishing ? '正在处理…' : recoveringPublication ? '核对发布状态' : '确认发布' }}</button></div>
+          <div class="dialog-actions"><UiButton class="button" type="button" :disabled="publishing" @click="dismiss">取消</UiButton><UiButton type="submit" class="button primary" :disabled="publishing || !session.active">{{ publishing ? '正在处理…' : recoveringPublication ? '核对发布状态' : '确认发布' }}</UiButton></div>
         </form>
       </AppDialog>
     </DialogTransition>
     <DialogTransition>
       <AppDialog v-if="compareOpen && conflict" v-slot="{ dismiss }" title="其他标签页的最新草稿" description="对照下面的标题和正文，在编辑器中手动合并后保存。" @close="compareOpen = false">
-        <div class="dialog-form"><strong>{{ conflict.title }}</strong><pre class="conflict-copy">{{ conflict.markdown }}</pre><button class="button" @click="dismiss">返回编辑</button></div>
+        <div class="dialog-form"><strong>{{ conflict.title }}</strong><pre class="conflict-copy">{{ conflict.markdown }}</pre><UiButton class="button" @click="dismiss">返回编辑</UiButton></div>
       </AppDialog>
     </DialogTransition>
   </div>

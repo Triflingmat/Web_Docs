@@ -35,5 +35,6 @@ npm run test:e2e
 浏览器测试默认使用接口契约夹具。连接专用测试后端时，设置 `KB_E2E_LIVE=1`、`KB_E2E_USERNAME`、`KB_E2E_PASSWORD`，并通过 `KB_API_TARGET` 指定地址。实连测试会创建目录、草稿和发布版本。已有 Chrome 时，可设置 `PLAYWRIGHT_CHANNEL=chrome`。
 
 - [后端开发文档](docs/后端开发文档.md)
+- [文档编写统计接口](文档编写统计接口.md)
 - [前端开发文档](docs/前端开发文档.md)
 - [界面设计规范](design-system/zhixu/MASTER.md)

@@ -23,6 +23,17 @@ export interface TreeDirectory { type: 'DIRECTORY'; id: string; name: string; ch
 export interface TreeDocument { type: 'DOCUMENT'; id: string; title: string; status?: DocumentStatus; visibleInRead?: boolean }
 export type TreeNode = TreeDirectory | TreeDocument
 
+export interface WritingDay { date: string; documentCount: number }
+export interface WritingActivity {
+  startDate: string
+  endDate: string
+  timeZone: string
+  totalDocuments: number
+  writingDays: number
+  consecutiveDays: number
+  days: WritingDay[]
+}
+
 export interface Content { title: string; markdown: string }
 export interface DraftDocument extends Content {
   id: string

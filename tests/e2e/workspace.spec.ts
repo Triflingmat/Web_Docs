@@ -167,6 +167,20 @@ test('个人管理更新菜单用户名、头像与登录凭据', async ({ page 
   await menu.getByRole('link', { name: '个人管理' }).click()
   await expect(page).toHaveURL(/\/profile$/)
   await expect(profile.getByRole('heading', { name: '个人管理' })).toBeVisible()
+  const activity = profile.getByRole('region', { name: '文档编写活动' })
+  await expect(activity).toContainText('过去一年共发布3次')
+  await expect(activity).toContainText(/累计编写天数：\s*1\s+连续编写：\s*1/)
+  const heatmapCanvas = activity.getByRole('img', { name: /文档编写热力图/ }).locator('canvas')
+  const wordCloudCanvas = profile.getByRole('img', { name: '文档目录和菜单词云' }).locator('canvas')
+  for (const chart of [heatmapCanvas, wordCloudCanvas]) {
+    await expect(chart).toBeVisible()
+    await expect.poll(() => chart.evaluate(element => {
+      const canvas = element as HTMLCanvasElement
+      const pixels = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data
+      return pixels?.some((red, index) => index % 4 === 0 && pixels[index + 3]! > 0
+        && (Math.abs(red - pixels[index + 1]!) > 30 || Math.abs(red - pixels[index + 2]!) > 30))
+    })).toBe(true)
+  }
   await profile.getByRole('textbox', { name: '用户名' }).fill('新的显示名')
   await profile.getByRole('textbox', { name: '账号', exact: true }).fill('updated-account')
   await profile.getByLabel('当前密码', { exact: true }).fill('wrong-password')
@@ -191,7 +205,11 @@ test('个人管理更新菜单用户名、头像与登录凭据', async ({ page 
   await profile.getByRole('button', { name: '保存修改' }).click()
   await expect(page.locator('.feedback-toast')).toContainText('密码已更新')
   await expect(page).toHaveURL(/\/profile$/)
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375)
+  const dimensions = await page.evaluate(() => ({
+    content: document.documentElement.scrollWidth,
+    layout: document.documentElement.getBoundingClientRect().width,
+  }))
+  expect(dimensions.content).toBeLessThanOrEqual(dimensions.layout)
   await account.click()
   await expect(menu).toContainText('新的显示名')
   await expect(menu).not.toContainText('updated-account')
@@ -203,6 +221,79 @@ test('个人管理更新菜单用户名、头像与登录凭据', async ({ page 
   await page.reload()
   await account.click()
   await expect(menu).toContainText('新的显示名')
+})
+
+test('个人管理切换表单并淡入已绘制的图表', async ({ page }) => {
+  test.skip(live, '过渡使用包含词云和热力图数据的接口契约夹具验证。')
+  await page.setViewportSize({ width: 375, height: 760 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.addInitScript(() => {
+    document.addEventListener('animationstart', ({ target }) => {
+      if (target instanceof HTMLElement && target.matches('.profile-chart[data-rendered="true"]')) {
+        target.dataset.motionStarted = 'true'
+      }
+    })
+    document.addEventListener('transitionrun', ({ target, propertyName }) => {
+      if (propertyName === 'opacity' && target instanceof HTMLElement && target.matches('.profile-panel-enter-active')) {
+        target.dataset.motionStarted = 'true'
+      }
+    })
+  })
+  await page.goto('/profile')
+  await signIn(page)
+  await expect(page.locator('.profile-chart[data-motion-started="true"]')).toHaveCount(2)
+
+  const heatmap = page.locator('.activity-chart')
+  const heatmapTop = () => heatmap.evaluate(element => Math.round(element.getBoundingClientRect().top + window.scrollY))
+  const heatmapCanvas = heatmap.locator('canvas')
+  const initialCanvas = await heatmapCanvas.elementHandle()
+  const initialHeatmapTop = await heatmapTop()
+  const panel = page.locator('.profile-panel:not([inert])')
+  await page.getByRole('button', { name: '头像', exact: true }).click()
+  await expect(panel.getByLabel('头像文件')).toBeVisible()
+  await expect(panel).toHaveAttribute('data-motion-started', 'true')
+  expect(await heatmapTop()).toBe(initialHeatmapTop)
+  await page.getByRole('button', { name: '修改密码', exact: true }).click()
+  await expect(panel.getByLabel('新密码', { exact: true })).toBeVisible()
+  await expect(panel).toHaveAttribute('data-motion-started', 'true')
+  expect(await heatmapTop()).toBe(initialHeatmapTop)
+  expect(await heatmapCanvas.evaluate((element, original) => element === original, initialCanvas)).toBe(true)
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.reload()
+  const charts = page.locator('.profile-chart[data-rendered="true"]')
+  await expect(charts).toHaveCount(2)
+  for (const chart of await charts.all()) await expect(chart).toHaveCSS('animation-name', 'none')
+  await page.getByRole('button', { name: '头像', exact: true }).click()
+  await expect(panel.getByLabel('头像文件')).toBeVisible()
+  await expect(panel).toHaveCSS('transition-duration', '0s')
+})
+
+test('个人管理的图表随宽度调整且互不重叠', async ({ page }) => {
+  test.skip(live, '使用包含词云和热力图数据的接口契约夹具。')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/profile')
+  await signIn(page)
+  await expect(page.locator('.profile-chart[data-rendered="true"]')).toHaveCount(2)
+  const heatmap = page.locator('.activity-chart')
+  const heatmapCanvas = heatmap.locator('canvas')
+  const desktopWidth = await heatmapCanvas.evaluate(canvas => canvas.clientWidth)
+
+  await page.setViewportSize({ width: 375, height: 760 })
+  await expect.poll(() => page.locator('.profile-word-cloud').evaluate(container => {
+    const canvas = container.querySelector('canvas')!.getBoundingClientRect()
+    const reserved = container.getBoundingClientRect()
+    const activity = document.querySelector('.profile-activity')!.getBoundingClientRect()
+    return canvas.width <= reserved.width + 1 && canvas.bottom <= reserved.bottom + 1
+      && reserved.bottom <= activity.top
+  })).toBe(true)
+  await expect.poll(() => heatmapCanvas.evaluate(canvas => canvas.clientWidth)).toBeLessThan(desktopWidth)
+  expect(await heatmap.evaluate(element => {
+    element.scrollLeft = element.scrollWidth
+    return element.scrollLeft
+  })).toBeGreaterThan(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(await page.evaluate(() => document.documentElement.getBoundingClientRect().width))
 })
 
 test('表单和 Markdown 使用贴边的聚焦过渡', async ({ page, request }) => {

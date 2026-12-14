@@ -2,6 +2,7 @@ import { resetSessionRequests, refreshCsrf, request } from './http'
 import type {
   Content, Credentials, CurrentUser, Directory, DirectoryId, DraftDocument, ManagedResource, Page,
   PasswordUpdate, ProfileUpdate, Publication, PublishedDocument, ReadVisibility, SearchHit, TreeNode, TreeView, VersionDetail, VersionSummary,
+  WritingActivity,
 } from './types'
 
 const documentPath = (id: string) => '/documents/' + encodeURIComponent(id)
@@ -31,6 +32,7 @@ export const api = {
     resetSessionRequests()
   },
   tree: (view: TreeView, signal?: AbortSignal) => request<{ items: TreeNode[] }>('/tree?view=' + view, { signal }),
+  writingActivity: (signal?: AbortSignal) => request<WritingActivity>('/documents/writing-activity', { signal }),
   createDirectory: (parentId: DirectoryId, name: string) =>
     request<Directory>('/directories', { method: 'POST', body: { parentId, name } }),
   renameDirectory: (id: string, name: string) =>

@@ -20,6 +20,7 @@ export async function installApiFixture(context: BrowserContext) {
   const drafts = new Map<string, DraftDocument>()
   const versions = new Map<string, VersionDetail[]>()
   const documentVisibility = new Map<string, boolean>()
+  let publicationCount = 0
   let signedIn = false
   const user: CurrentUser = { username: testCredentials.username, displayName: '知识库管理员', avatarUrl: null }
   let password = testCredentials.password
@@ -40,6 +41,7 @@ export async function installApiFixture(context: BrowserContext) {
       versionNo: (previous?.versionNo ?? 0) + 1, publishedAt: date(), publishedBy: testCredentials.username, changeNote: note,
     }
     versions.set(draft.id, [version, ...versions.get(draft.id) ?? []])
+    publicationCount++
     draft.publishedVersionNo = version.versionNo
     draft.draftRevision++
     draft.status = 'PUBLISHED'
@@ -125,6 +127,21 @@ export async function installApiFixture(context: BrowserContext) {
       return route.fulfill({ status: 204 })
     }
     if (path === '/tree') return json({ items: tree(null, url.searchParams.get('view') === 'manage') })
+    if (path === '/documents/writing-activity') {
+      const timeZone = 'Asia/Shanghai'
+      const endDate = new Intl.DateTimeFormat('sv-SE', { timeZone }).format(new Date())
+      const start = new Date(endDate + 'T00:00:00Z')
+      start.setUTCDate(start.getUTCDate() + 1)
+      start.setUTCFullYear(start.getUTCFullYear() - 1)
+      // The fixture creates and publishes its documents on the day the test runs.
+      const totalDocuments = publicationCount
+      const writingDays = Number(totalDocuments > 0)
+      return json({
+        startDate: start.toISOString().slice(0, 10), endDate, timeZone, totalDocuments,
+        writingDays, consecutiveDays: writingDays,
+        days: writingDays ? [{ date: endDate, documentCount: totalDocuments }] : [],
+      })
+    }
     if (path === '/directories') {
       const values = request.postDataJSON()
       if (directories.some(dir => dir.parentId === values.parentId && dir.name === values.name)) return problem(409, 'DIRECTORY_NAME_CONFLICT', '同级目录已存在。')

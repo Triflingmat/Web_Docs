@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { BookOpen, Layers3, LayoutGrid, LogOut, Menu, Moon, Search, Sun, UserRound } from '@lucide/vue'
+import { BookOpen, LayoutGrid, LogOut, Menu, Moon, Search, Sun, UserRound } from '@lucide/vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import AppDialog from './components/AppDialog.vue'
 import AccountAvatar from './components/AccountAvatar.vue'
@@ -113,7 +113,10 @@ onBeforeUnmount(() => {
     <header class="topbar">
       <div class="topbar-brand">
         <UiButton class="icon-button mobile-only" aria-label="打开目录" :aria-expanded="drawerOpen" @click="drawerOpen = true"><Menu :size="21" /></UiButton>
-        <RouterLink to="/" class="brand" aria-label="知序 · 知识库首页"><span class="brand-mark"><Layers3 :size="20" /></span><span>知序<span class="brand-subtitle">个人知识库</span></span></RouterLink>
+        <RouterLink to="/" class="brand" aria-label="知序 · 知识库首页">
+          <img class="brand-mark" src="/favicon.svg" alt="" />
+          <span>知序<span class="brand-subtitle">个人知识库</span></span>
+        </RouterLink>
       </div>
       <UiButton ref="searchButton" class="top-search" aria-label="搜索文档" aria-keyshortcuts="Control+k Meta+k" :disabled="!session.active" @click="searchOpen = true"><Search :size="17" /><span>搜索文档…</span><kbd>Ctrl K</kbd></UiButton>
       <div class="topbar-actions">

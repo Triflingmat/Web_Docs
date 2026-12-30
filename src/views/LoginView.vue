@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Layers3 } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import LoginForm from '../components/LoginForm.vue'
 import { loginDestination } from '../router'
@@ -13,7 +12,10 @@ function authenticated() {
 <template>
   <main class="login-layout">
     <section class="login-art" aria-label="个人知识库">
-      <div class="brand login-brand"><span class="brand-mark"><Layers3 :size="21" /></span><span>知序<span class="brand-subtitle">个人知识库</span></span></div>
+      <div class="brand login-brand">
+        <img class="brand-mark" src="/favicon.svg" alt="" />
+        <span>知序<span class="brand-subtitle">个人知识库</span></span>
+      </div>
       <div class="login-art-center">
         <div class="art-grid login-grid" aria-hidden="true"><i class="art-square"></i><i class="art-orbit"></i><i class="art-lines"></i><i class="art-dot"></i></div>
         <strong class="login-art-title">知序<span>.</span></strong>

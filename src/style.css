@@ -107,7 +107,7 @@ kbd { color: var(--muted); font: 11px/1.25 ui-monospace, Consolas, monospace; ba
 .topbar { grid-column: 1 / -1; z-index: 10; position: sticky; top: 0; min-height: var(--header-height); display: grid; grid-template-columns: var(--sidebar-width) minmax(140px, 1fr) auto; align-items: center; background: var(--paper); border-bottom: 1px solid var(--line); }
 .topbar-brand { padding-inline: 24px; display: flex; align-items: center; gap: 4px; min-width: 0; }
 .brand { display: inline-flex; gap: 10px; align-items: center; font-weight: 800; font-size: 1.05rem; line-height: 1.16; white-space: nowrap; }
-.brand-mark { display: grid; place-items: center; width: 36px; height: 36px; background: var(--primary); color: var(--on-primary); border-radius: 6px; }
+.brand-mark { width: 36px; height: 36px; }
 .brand-subtitle { display: block; margin-top: 3px; color: var(--muted); font-size: .6875rem; font-weight: 500; }
 .top-search { justify-self: center; display: flex; align-items: center; gap: 10px; width: min(80%, 390px); min-height: 40px; padding: 6px 10px; background: var(--linen); border: 1px solid var(--line); color: var(--muted); border-radius: 5px; font-size: .875rem; text-align: left; }
 .top-search:hover { background: var(--wash); }
